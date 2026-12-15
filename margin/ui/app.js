@@ -121,6 +121,7 @@
     const now = new Date();
     const next = openTasks().filter((t) => t.remind_state === "pending" && t.remind_at && t.remind_at - now / 1000 < 86400)
       .sort((a, b) => a.remind_at - b.remind_at)[0];
+    $("island").classList.toggle("ringing", n > 0);
     $("i-text").innerHTML = n ? `<b>${n} ringing</b> · ${esc(S.alerts[0].title)}`
       : next ? `<b>${esc(clock(new Date(next.remind_at * 1000)))}</b> · ${esc(next.title)}`
       : `${esc(clock(now))} · ${esc(now.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }))}`;
@@ -628,36 +629,41 @@
     await setMode("peek");
     if (capture) focusCapture();
   }
+  // Where the pad goes when it closes: the island, or just a thin line when island auto-hide is on.
+  const autoHide = () => document.documentElement.dataset.placement === "top" && !!(S && S.settings && S.settings.island_autohide);
+  const closedMode = () => (autoHide() ? "tucked" : "strip");
   function collapse() {
-    if (document.body.dataset.mode === "peek") setMode("strip");
+    if (document.body.dataset.mode === "peek") setMode(closedMode());
   }
-  $("b-collapse").addEventListener("click", () => setMode("strip"));
+  $("b-collapse").addEventListener("click", () => setMode(closedMode()));
   $("b-pin").addEventListener("click", () => setMode(document.body.dataset.mode === "docked" ? "peek" : "docked"));
   $("s-open").addEventListener("click", () => { hoverOpened = false; setMode("peek"); });
   $("s-capture").addEventListener("click", (e) => { e.stopPropagation(); hoverOpened = false; setMode("peek").then(() => focusCapture()); });
   $("strip").addEventListener("click", () => { hoverOpened = false; setMode("peek"); });
 
-  let hoverTimer;
+  // The pad opens only when you click (or press the shortcut). Hovering never opens it.
+  // With auto-hide, touching the top edge brings the island back, and it tucks away again when you move off.
+  let tuckTimer;
   $("island").addEventListener("mouseenter", () => {
-    hoverTimer = setTimeout(() => { hoverOpened = true; setMode("peek"); }, 280);
+    clearTimeout(tuckTimer);
+    if (document.body.dataset.mode === "tucked") setMode("strip");
   });
-  $("island").addEventListener("mouseleave", () => clearTimeout(hoverTimer));
-  $("island").addEventListener("click", () => { clearTimeout(hoverTimer); hoverOpened = false; focusPad(false); });
-  $("strip").addEventListener("mouseenter", () => {
-    hoverTimer = setTimeout(() => { hoverOpened = true; setMode("peek"); }, 650);
+  $("island").addEventListener("mouseleave", () => {
+    if (!autoHide() || document.body.dataset.mode !== "strip") return;
+    tuckTimer = setTimeout(() => { if (document.body.dataset.mode === "strip") setMode("tucked"); }, 900);
   });
-  $("strip").addEventListener("mouseleave", () => clearTimeout(hoverTimer));
+  $("island").addEventListener("click", () => { clearTimeout(tuckTimer); hoverOpened = false; focusPad(false); });
   document.addEventListener("mouseleave", () => {
     if (!hoverOpened || document.body.dataset.mode !== "peek") return;
     leaveTimer = setTimeout(() => {
       const busy = cap.value.trim() || document.activeElement !== document.body || !$("settings").classList.contains("hidden");
-      if (!busy) { hoverOpened = false; setMode("strip"); }
+      if (!busy) { hoverOpened = false; setMode(closedMode()); }
     }, 900);
   });
   document.addEventListener("mouseenter", () => clearTimeout(leaveTimer));
   window.addEventListener("blur", () => {
     setTimeout(() => {
-      if (document.body.dataset.mode === "peek" && !cap.value.trim() && $("settings").classList.contains("hidden")) setMode("strip");
+      if (document.body.dataset.mode === "peek" && !cap.value.trim() && $("settings").classList.contains("hidden")) setMode(closedMode());
     }, 200);
   });
   window.addEventListener("keydown", (e) => {
@@ -826,6 +832,8 @@
     $("st-track").checked = st.tracking_enabled;
     $("st-ai").checked = st.ai_enabled;
     document.querySelectorAll("#st-placement button").forEach((x) => x.classList.toggle("on", x.dataset.placement === (st.placement || "top")));
+    $("st-autohide").checked = !!st.island_autohide;
+    $("st-autohide-row").classList.toggle("hidden", (st.placement || "top") !== "top");
     if (document.activeElement !== $("st-ai-model")) $("st-ai-model").value = st.ai_model || "";
     const ai = S.ai;
     $("st-ai-status").textContent = !st.ai_enabled ? "Off" : ai.available
@@ -847,6 +855,15 @@
       $("st-version").textContent = `Margin ${info.version}${info.installed ? "" : " (running from source)"}`;
     } catch (e) { /* older shell */ }
   }
+  $("st-autohide").addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    S.settings.island_autohide = on;
+    await api("POST", "/api/settings", { island_autohide: on }).catch(() => {});
+    const m = document.body.dataset.mode;
+    if (on && m === "strip") setMode("tucked");
+    if (!on && m === "tucked") setMode("strip");
+    toastMsg(on ? "The island hides until your mouse touches the top edge" : "The island stays visible");
+  });
   $("st-placement").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-placement]"); if (!b) return;
     const placement = b.dataset.placement;
@@ -950,7 +967,10 @@
       if (ev.type === "refresh") refresh(true);
       else if (ev.type === "open") focusPad(false).then(() => refresh(true));
       else if (ev.type === "capture") focusPad(true);
-      else if (ev.type === "mode") { if (!(ev.mode === "peek" && document.body.dataset.mode === "docked")) setMode(ev.mode); }
+      else if (ev.type === "mode") {
+        if (ev.mode === "peek" && document.body.dataset.mode === "docked") return;
+        setMode(ev.mode === "strip" ? closedMode() : ev.mode);
+      }
       else if (ev.type === "toggle") setMode(document.body.dataset.mode === "hidden" ? "strip" : "hidden");
     };
   }

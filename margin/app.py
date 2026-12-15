@@ -176,8 +176,8 @@ class Margin(ModulesMixin):
         if missed:
             names = ", ".join(a["title"] for a in missed[:3]) + ("…" if len(missed) > 3 else "")
             toast(f"While you were away: {len(missed)} missed", names, on_click=self.pad.open)
-        if self.pad.mode == "strip":
-            self.pad.set_mode("peek")
+        # The pad doesn't pop open on its own: the notification and the island's badge announce it,
+        # and clicking either opens the pad.
         self.pad.push_js("window.margin && margin.refresh(true)")
 
     # -------------------------------------------------------------- api: read
@@ -201,6 +201,7 @@ class Margin(ModulesMixin):
                 "ai_enabled": self.cfg.ai_enabled,
                 "theme": self.cfg.theme,
                 "placement": self.cfg.placement,
+                "island_autohide": self.cfg.island_autohide,
                 "ai_model": self.cfg.ai_model,
             },
             "phone_status": self.engine.phone_status,
@@ -377,7 +378,7 @@ class Margin(ModulesMixin):
         if "ai_model" in body:
             self.cfg.ai_model = str(body["ai_model"] or "")
             self.ai.model = self.cfg.ai_model
-        for key in ("phone_enabled", "phone_hide_text", "tracking_enabled", "ai_enabled"):
+        for key in ("phone_enabled", "phone_hide_text", "tracking_enabled", "ai_enabled", "island_autohide"):
             if key in body:
                 setattr(self.cfg, key, bool(body[key]))
         if "backup_dir" in body and str(body["backup_dir"]).strip():

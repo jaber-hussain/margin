@@ -38,6 +38,7 @@ class Config:
     open_width: int = 380
     side: str = "right"  # legacy; see placement
     placement: str = "top"  # "top" (island), "right" or "left" (docked strip)
+    island_autohide: bool = False  # island tucks into a thin line until the mouse touches the top edge
     theme: str = "system"  # "system", "light" or "dark"
     glass: bool = True   # frosted-glass (acrylic) window; set false if it looks wrong on your PC
     backup_dir: str = ""  # empty = <data folder>/backups; set another drive for real safety

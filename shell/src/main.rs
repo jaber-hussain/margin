@@ -280,7 +280,7 @@ fn refresh_effects(app: &AppHandle) {
     };
     let dark = *s.dark.lock().unwrap();
     if let Some(w) = pad(app) {
-        if island && mode == "strip" {
+        if island && (mode == "strip" || mode == "tucked") {
             let _ = w.set_effects(None::<tauri::utils::config::WindowEffectsConfig>);
         } else {
             let _ = w.set_effects(glass_effect(dark));
@@ -294,7 +294,7 @@ fn current_mode(app: &AppHandle) -> String {
 
 fn open_pad(app: &AppHandle, capture: bool) {
     let m = current_mode(app);
-    if m == "strip" || m == "hidden" {
+    if m == "strip" || m == "tucked" || m == "hidden" {
         let _ = apply_mode(app, "peek");
     }
     if let Some(w) = pad(app) {
@@ -414,6 +414,7 @@ fn main() {
     let open = cfg.get("open_width").and_then(|v| v.as_i64()).unwrap_or(380) as i32;
     let placement = cfg.get("placement").and_then(|v| v.as_str()).unwrap_or("top").to_string();
     let theme = cfg.get("theme").and_then(|v| v.as_str()).unwrap_or("system").to_string();
+    let autohide = cfg.get("island_autohide").and_then(|v| v.as_bool()).unwrap_or(false);
     let glass = cfg.get("glass").and_then(|v| v.as_bool()).unwrap_or(true);
     let first_hotkey = cfg.get("hotkey").and_then(|v| v.as_str()).unwrap_or("ctrl+alt+space").to_string();
 
@@ -493,7 +494,14 @@ fn main() {
             d.tool_window();
             *app.state::<Shell>().dock.lock().unwrap() = Some(d);
             let saved = std::fs::read_to_string(mode_file(&data)).unwrap_or_default();
-            let _ = apply_mode(&handle, if saved.trim() == "docked" { "docked" } else { "strip" });
+            let start = if saved.trim() == "docked" {
+                "docked"
+            } else if autohide && placement == "top" {
+                "tucked"
+            } else {
+                "strip"
+            };
+            let _ = apply_mode(&handle, start);
 
             // Alt+F4 must not kill the pad; quit from the tray.
             let h2 = handle.clone();

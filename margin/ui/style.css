@@ -432,10 +432,17 @@ body[data-mode="docked"] #b-pin { color: var(--accent); background: var(--accent
 
 /* ---------- top island (collapsed) ---------- */
 #island { display: none; }
-html[data-placement="top"] body[data-mode="strip"] { background: transparent !important; border-left: 0; }
-html[data-placement="top"] body[data-mode="strip"] #pad,
-html[data-placement="top"] body[data-mode="strip"] #strip { display: none !important; }
-html[data-placement="top"] body[data-mode="strip"] #island { display: flex; }
+html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) { background: transparent !important; border-left: 0; }
+html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #pad,
+html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #strip { display: none !important; }
+html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #island { display: flex; }
+/* tucked (auto-hide): only a short handle line at the very top edge */
+body[data-mode="tucked"] #island { background: transparent; padding: 0; justify-content: center; }
+body[data-mode="tucked"] #island > * { display: none; }
+body[data-mode="tucked"] #island::after {
+  content: ""; width: 72px; height: 100%; border-radius: 0 0 4px 4px; background: rgba(11, 11, 13, .55);
+}
+body[data-mode="tucked"] #island.ringing::after { background: #f87171; width: 120px; }
 html[data-placement="top"] body { border-left: 0; }
 #island {
   height: 100vh; width: 100%; box-sizing: border-box; align-items: center; gap: 7px; padding: 0 10px 0 8px;

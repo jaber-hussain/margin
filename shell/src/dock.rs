@@ -7,6 +7,7 @@
 //!
 //! Modes:
 //!   strip   collapsed: the island, or the thin edge bar (whose width is reserved)
+//!   tucked  island auto-hide: only a thin line at the top edge; touching it brings the island back
 //!   peek    pad open over other windows
 //!   docked  pinned open (on an edge, the full pad width is reserved)
 //!   hidden  out of the way (also automatic while a fullscreen game/video is in front)
@@ -47,6 +48,7 @@ pub struct Dock {
 const ISLAND_W: i32 = 240;
 const ISLAND_H: i32 = 30;
 const CARD_H: i32 = 720;
+const TUCK_H: i32 = 5;
 
 /// Ticks (~1.5 s each) a window must stay fullscreen before the pad hides.
 /// Quick overlays (Alt+Tab, Win+Tab, Start) never last that long.
@@ -183,7 +185,7 @@ impl Dock {
     }
 
     /// Top placement: island (collapsed) or a card dropping down from the top centre (open).
-    fn place_top(&mut self, open: bool) {
+    fn place_top(&mut self, open: bool, tucked: bool) {
         self.unregister();
         let s = self.scale();
         let (mon, work) = self.monitor();
@@ -194,7 +196,8 @@ impl Dock {
             let max_h = work.bottom - work.top - (16.0 * s) as i32;
             (w, ((CARD_H as f64 * s) as i32).min(max_h), work.top + (6.0 * s) as i32)
         } else {
-            ((ISLAND_W as f64 * s).round() as i32, (ISLAND_H as f64 * s).round() as i32, work.top)
+            let hh = if tucked { TUCK_H } else { ISLAND_H };
+            ((ISLAND_W as f64 * s).round() as i32, ((hh as f64 * s).round() as i32).max(3), work.top)
         };
         self.corners(open); // the island draws its own notch shape
         unsafe {
@@ -204,10 +207,10 @@ impl Dock {
 
     pub fn set_mode(&mut self, mode: &str) -> Result<(), String> {
         if self.top && mode != "hidden" {
-            if !matches!(mode, "strip" | "peek" | "docked") {
+            if !matches!(mode, "strip" | "tucked" | "peek" | "docked") {
                 return Err(format!("bad mode {mode}"));
             }
-            self.place_top(mode != "strip");
+            self.place_top(mode == "peek" || mode == "docked", mode == "tucked");
             if self.fullscreen_hidden {
                 unsafe { ShowWindow(h(self.hwnd), SW_HIDE) };
             }
@@ -217,6 +220,7 @@ impl Dock {
         if !self.top {
             self.corners(false);
         }
+        let mode = if mode == "tucked" { "strip" } else { mode }; // auto-hide is for the island only
         match mode {
             "hidden" => {
                 self.unregister();
