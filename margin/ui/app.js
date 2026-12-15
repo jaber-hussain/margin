@@ -126,7 +126,7 @@
     const card = (a) => `
       <div class="alert-card ${a.missed ? "missed" : ""}" data-alert="${a.id}" data-task="${a.task_id}">
         <div class="t">${esc(a.title)}</div>
-        <div class="m">${a.missed ? "Was due " : "Due "}${esc(whenLabel(a.due_at))}${a.repeat ? " · ↻ routine" : ""}</div>
+        <div class="m">${a.missed ? "Was due " : "Due "}${esc(whenLabel(a.due_at))}${a.repeat ? " · routine" : ""}</div>
         <div class="acts">
           <button class="small primary" data-act="done">Done</button>
           <button class="small" data-act="snooze" data-min="10">10 min</button>
@@ -136,7 +136,7 @@
         </div>
       </div>`;
     let html = "";
-    if (live.length) html += `<div class="alert-group"><h4>⏰ Ringing now</h4>${live.map(card).join("")}</div>`;
+    if (live.length) html += `<div class="alert-group"><h4><span style="display:flex;gap:6px;align-items:center;color:var(--accent)">${ic("bell", "sm")}Ringing now</span></h4>${live.map(card).join("")}</div>`;
     if (missed.length) html += `<div class="alert-group"><h4>While you were away <button data-act="ack-all">Clear all</button></h4>${missed.map(card).join("")}</div>`;
     setHTML($("alerts"), html);
   }
@@ -147,10 +147,10 @@
     const b = S.brief;
     let html = "";
     if (b && !b.dismissed) {
-      html = `<div class="brief"><div class="h">☀ ${esc(b.headline)}</div><ul>${b.bullets.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+      html = `<div class="brief"><div class="h">${ic("sun")}<span>${esc(b.headline)}</span></div><ul>${b.bullets.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
         <div class="row gap"><button class="small primary" data-brief="dismiss">Got it</button><button class="small ghost" data-brief="make">Refresh</button></div></div>`;
     } else if (!b && aiOn() && new Date().getHours() >= 5) {
-      html = `<div class="brief-make"><button class="small" data-brief="make">${briefBusy ? '<span class="spin"></span>Writing your brief…' : "☀ Make my morning brief"}</button></div>`;
+      html = `<div class="brief-make"><button class="small" data-brief="make">${briefBusy ? '<span class="spin"></span>Writing your brief…' : ic("sun") + " Make my morning brief"}</button></div>`;
     }
     setHTML($("brief"), html);
   }
@@ -179,10 +179,9 @@
   // ---------------------------------------------------------------- views
   function renderViews() {
     const open = openTasks();
-    document.querySelector('[data-tab="tasks"]').innerHTML = `Tasks<span class="count">${open.length || ""}</span>`;
-    document.querySelector('[data-tab="notes"]').innerHTML = `Notes<span class="count">${S.notes.length || ""}</span>`;
     const nudge = (S.followups || []).length + (S.lead_suggestions || 0);
-    document.querySelector('[data-tab="clients"]').innerHTML = `Clients${nudge ? `<span class="badge">${nudge}</span>` : ""}`;
+    const badge = document.querySelector('[data-tab="clients"] .badge');
+    badge.textContent = nudge || ""; badge.classList.toggle("hidden", !nudge);
     renderToday(open);
     renderTasks(open);
     renderNotes();
@@ -193,20 +192,20 @@
     const meta = [];
     if (t.due_at) {
       const cls = !t.done_at && t.due_at < now ? "late" : t.due_at - now < 3600 ? "soon" : "";
-      meta.push(`<span class="${cls}">${t.remind_at ? "⏰" : "📅"} ${esc(whenLabel(t.due_at))}</span>`);
+      meta.push(`<span class="${cls}">${ic(t.remind_at ? "bell" : "calendar", "sm")}${esc(whenLabel(t.due_at))}</span>`);
     }
-    if (t.repeat_label) meta.push(`<span>↻ ${esc(t.repeat_label)}</span>`);
-    if (t.phone_seq && t.phone_for && t.phone_for > now && !t.done_at) meta.push(`<span title="Scheduled on your phone">📱</span>`);
+    if (t.repeat_label) meta.push(`<span>${ic("repeat", "sm")}${esc(t.repeat_label)}</span>`);
+    if (t.phone_seq && t.phone_for && t.phone_for > now && !t.done_at) meta.push(`<span title="Scheduled on your phone">${ic("phone", "sm")}</span>`);
     return `
       <div class="task ${t.done_at ? "done" : ""}" data-id="${t.id}">
-        <button class="check" data-act="toggle" title="${t.repeat ? "Done for now" : "Done"}">✓</button>
+        <button class="check" data-act="toggle" title="${t.repeat ? "Done for now" : "Done"}">${ic("check")}</button>
         <div class="body">
           <div class="title" data-act="title">${esc(t.title)}</div>
           ${meta.length ? `<div class="meta">${meta.join("")}</div>` : ""}
         </div>
         <div class="tools">
-          <button data-act="when" title="Set time / reminder">⏰</button>
-          <button data-act="delete" title="Delete">🗑</button>
+          <button data-act="when" title="Set time / reminder">${ic("bell")}</button>
+          <button data-act="delete" title="Delete">${ic("trash")}</button>
         </div>
       </div>`;
   }
@@ -225,7 +224,7 @@
     const doneToday = S.tasks.filter((t) => t.done_at && t.done_at >= endToday - 86400);
     let html = group("Overdue", overdue, "red") + group("Today", today) + group("Next 7 days", soon);
     if ((S.followups || []).length) {
-      html = `<div class="group"><h4>💬 Follow up (no reply yet)</h4>${S.followups.map((c) => `
+      html = `<div class="group"><h4>Follow up · no reply yet</h4>${S.followups.map((c) => `
         <div class="card" data-open-client="${c.id}"><div class="t"><span>${esc(c.name)}${c.company ? ` · <span class="muted">${esc(c.company)}</span>` : ""}</span><span class="stage-chip">${esc(c.stage)}</span></div>
         <div class="m"><span class="warn">last contact ${esc(ago(c.last_contact))}</span></div></div>`).join("")}</div>` + html;
     }
@@ -251,14 +250,14 @@
   function noteHTML(n) {
     return `
       <div class="note ${esc(n.color)}" data-note="${n.id}">
-        ${n.pinned ? '<span class="pinmark">📌</span>' : ""}
+        ${n.pinned ? `<span class="pinmark">${ic("pin")}</span>` : ""}
         <textarea data-act="note-body" rows="1">${esc(n.body)}</textarea>
         <div class="nfoot">
           <div class="colors">${NOTE_COLORS.map((c) => `<span data-color="${c}" style="background:var(--n-${c})" title="${c}"></span>`).join("")}</div>
           <div>
             <span class="age">${ago(n.updated_at)}</span>
-            <button class="nbtn" data-act="note-pin" title="${n.pinned ? "Unpin" : "Pin to Today"}">📌</button>
-            <button class="nbtn" data-act="note-del" title="Delete">🗑</button>
+            <button class="nbtn" data-act="note-pin" title="${n.pinned ? "Unpin" : "Pin to Today"}">${ic("pin", "sm")}</button>
+            <button class="nbtn" data-act="note-del" title="Delete">${ic("trash", "sm")}</button>
           </div>
         </div>
       </div>`;
@@ -352,7 +351,7 @@
     if (taskEl.querySelector(".when-edit")) return;
     const box = document.createElement("div");
     box.className = "when-edit";
-    box.innerHTML = `<input placeholder="e.g. tomorrow 5pm, in 2 hours, every monday 9am"><button class="small" data-x="clear" title="Remove time">✕</button>`;
+    box.innerHTML = `<input placeholder="e.g. tomorrow 5pm, in 2 hours, every monday 9am"><button class="small ghost" data-x="clear" title="Remove time">${ic("x")}</button>`;
     const pv = document.createElement("div"); pv.className = "when-edit pv";
     taskEl.querySelector(".body").append(box, pv);
     const input = box.querySelector("input"); input.focus();
@@ -362,7 +361,7 @@
       timer = setTimeout(async () => {
         if (!input.value.trim()) { pv.textContent = ""; return; }
         const r = await api("POST", "/api/when", { text: input.value });
-        pv.textContent = r.when ? `⏰ ${whenLabel(r.when)}${r.repeat_label ? " · ↻ " + r.repeat_label : ""}` : "…can't read that time yet";
+        pv.textContent = r.when ? `${whenLabel(r.when)}${r.repeat_label ? " · " + r.repeat_label : ""}` : "…can't read that time yet";
       }, 120);
     });
     input.addEventListener("keydown", async (e) => {
@@ -414,10 +413,10 @@
     if (isAI) p.classList.add("ai");
     guessKind = g.kind;
     setKindButtons(g.kind);
-    if (g.kind === "note") p.textContent = "🗒 Saves as a note";
-    else if (g.kind === "task") p.textContent = `☐ Task: ${g.title}`;
+    if (g.kind === "note") p.textContent = "Saves as a note";
+    else if (g.kind === "task") p.textContent = `Task · ${g.title}`;
     else if (!g.when) { p.textContent = g.label || "Add a time"; p.classList.add("warn"); }
-    else p.textContent = `⏰ ${whenLabel(g.when)}${g.repeat_label ? " · ↻ " + g.repeat_label : ""}: ${g.title}`;
+    else p.textContent = `${whenLabel(g.when)}${g.repeat_label ? " · " + g.repeat_label : ""} · ${g.title}`;
   }
 
   async function preview() {
@@ -437,7 +436,7 @@
       setKindButtons(null);
       const p = $("cap-preview");
       p.classList.remove("hidden", "warn", "ai");
-      p.textContent = "🎯 Adds a lead to Clients (name, need, source, budget)";
+      p.textContent = "Adds a lead to Clients (name, need, source, budget)";
       return;
     }
     if (text.trim().startsWith("?")) {
@@ -511,7 +510,7 @@
       aiGuess = null;
       preview();
       const label = { note: "Note saved", task: "Task added", reminder: "Reminder set", lead: "Lead added to Clients" }[r.kind];
-      toastMsg((r.ai ? "✨ " : "") + label + (r.kind === "reminder" ? " · " + whenLabel(r.item.remind_at) : ""));
+      toastMsg(label + (r.kind === "reminder" ? " · " + whenLabel(r.item.remind_at) : ""));
       if (r.kind === "note" && tab === "today") switchTab("notes");
       if (r.kind !== "note" && tab === "notes") switchTab("today");
       if (r.kind === "lead") switchTab("clients");
@@ -627,7 +626,7 @@
     if (!d.blocks.length) return "";
     if (explainBusy) return `<div class="explain"><span class="spin"></span>Reading your day on the GPU… (about half a minute)</div>`;
     if (!explained) {
-      return aiOn() ? `<div class="ai-row"><button class="small primary" data-day="explain">✨ Explain my day</button><span class="muted tiny">Turns this list into the tasks you worked on.</span></div>` : "";
+      return aiOn() ? `<div class="ai-row"><button class="small primary" data-day="explain">${ic("sparkles")} Explain my day</button><span class="muted tiny">Turns this list into the tasks you worked on.</span></div>` : "";
     }
     const r = explained.result;
     const cats = (r.by_category || []).map(([c, m]) => `<span class="chip ${c.replace(/ /g, "-")}">${esc(c)} ${dur(m * 60)}</span>`).join("");
@@ -636,7 +635,7 @@
       <span></span><span><span class="chip ${x.category.replace(/ /g, "-")}">${esc(x.category)}</span></span><span></span></div>`).join("");
     const stand = r.standup.length ? `<div class="group" style="margin:10px 0 0"><h4>Standup / client update <button class="small ghost" data-day="copy-standup" style="float:right">Copy</button></h4><ul class="standup">${r.standup.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
     return `<div class="explain">
-      <div class="group" style="margin:0"><h4>✨ What you worked on ${explained.stale ? '<button class="small ghost" data-day="explain" style="float:right">Update</button>' : ""}</h4></div>
+      <div class="group" style="margin:0"><h4>What you worked on ${explained.stale ? '<button class="small ghost" data-day="explain" style="float:right">Update</button>' : ""}</h4></div>
       <p class="sum">${esc(r.summary)}</p>
       <div class="cats">${cats}</div>
       ${sess}
@@ -673,12 +672,12 @@
       ? `<button class="small" data-day="enable">Turn on</button>`
       : a.paused_until
         ? `<button class="small" data-day="resume">Resume</button>`
-        : `<button class="small ghost" data-day="pause" data-min="30">Pause 30m</button><button class="small ghost" data-day="forget">Forget last 15m</button>`;
+        : `<button class="small ghost" data-day="pause" data-min="30">${ic("pause")}30m</button><button class="small ghost" data-day="forget">${ic("trash")}Last 15m</button>`;
     let html = `
       <div class="day-nav">
-        <button data-day="prev" title="Previous day">‹</button>
+        <button data-day="prev" title="Previous day">${ic("left")}</button>
         <span class="d">${esc(dateLabel)}</span>
-        <button data-day="next" title="Next day" ${dayOffset >= 0 ? "disabled" : ""}>›</button>
+        <button data-day="next" title="Next day" ${dayOffset >= 0 ? "disabled" : ""}>${ic("right")}</button>
       </div>
       <div class="track-row"><span class="live ${state[0]}"></span>${esc(state[1])}<span class="sp"></span>${controls}</div>
       <div class="stats">
@@ -759,7 +758,7 @@
       ? `Ready · ${ai.model}${ai.loaded ? ` · loaded on GPU (${(ai.loaded.vram_mb / 1024).toFixed(1)} GB VRAM)` : " · not in GPU memory right now"}${ai.last_ms ? ` · last answer ${(ai.last_ms / 1000).toFixed(1)} s` : ""}`
       : `Not ready: ${ai.reason || "unknown"}. Run scripts\\install-ai.ps1`;
     if (document.activeElement !== $("st-backup-dir")) $("st-backup-dir").value = st.backup_dir;
-    $("st-backup-last").textContent = S.backup.last_day ? `Last backup: ${S.backup.last_day} → ${S.backup.last_path}` : "No backup yet.";
+    $("st-backup-last").textContent = S.backup.last_day ? `Last backup: ${S.backup.last_day} · ${S.backup.last_path}` : "No backup yet.";
     $("st-hotkey").textContent = S.hotkey.replace(/\b\w/g, (c) => c.toUpperCase());
     $("st-data").textContent = S.data_dir;
     const ps = S.phone_status;
@@ -862,6 +861,10 @@
   listen();
 
   refresh(true);
+  // Re-measure note heights once fonts are in and whenever the pad changes width.
+  const remeasure = () => document.querySelectorAll(".view:not(.hidden)").forEach(autosize);
+  if (document.fonts) document.fonts.ready.then(remeasure);
+  window.addEventListener("resize", remeasure);
   setInterval(() => refresh(), 5000);
   setInterval(renderClock, 15000);
 })();

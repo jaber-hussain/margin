@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::window::{Color, Effect, EffectsBuilder};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -27,6 +28,7 @@ const HOTKEYS: [&str; 4] = ["ctrl+alt+space", "ctrl+alt+m", "ctrl+shift+space", 
 
 struct Shell {
     root: PathBuf,
+    glass: bool,
     port: u16,
     token: String,
     hotkey_label: Mutex<String>,
@@ -156,7 +158,7 @@ fn watch_core(app: AppHandle) {
             }
             if !loaded && core_ready(s.port) {
                 if let Some(w) = pad(&app) {
-                    let url = format!("http://127.0.0.1:{}/", s.port);
+                    let url = format!("http://127.0.0.1:{}/{}", s.port, if s.glass { "?glass=1" } else { "" });
                     if let Ok(u) = tauri::Url::parse(&url) {
                         let _ = w.navigate(u);
                         loaded = true;
@@ -263,10 +265,12 @@ fn main() {
     let strip = cfg.get("strip_width").and_then(|v| v.as_i64()).unwrap_or(56) as i32;
     let open = cfg.get("open_width").and_then(|v| v.as_i64()).unwrap_or(380) as i32;
     let right = cfg.get("side").and_then(|v| v.as_str()).unwrap_or("right") != "left";
+    let glass = cfg.get("glass").and_then(|v| v.as_bool()).unwrap_or(true);
     let first_hotkey = cfg.get("hotkey").and_then(|v| v.as_str()).unwrap_or("ctrl+alt+space").to_string();
 
     let shell = Shell {
         root: root.clone(),
+        glass,
         port,
         token: new_token(),
         hotkey_label: Mutex::new(String::new()),
@@ -312,7 +316,7 @@ fn main() {
             }
 
             // 2. The pad window, docked to the screen edge.
-            let window = WebviewWindowBuilder::new(app, "pad", WebviewUrl::App("index.html".into()))
+            let mut builder = WebviewWindowBuilder::new(app, "pad", WebviewUrl::App("index.html".into()))
                 .title("Margin Pad")
                 .decorations(false)
                 .always_on_top(true)
@@ -321,8 +325,14 @@ fn main() {
                 .shadow(false)
                 .inner_size(strip as f64, 800.0)
                 .min_inner_size(strip as f64, 200.0)
-                .focused(false)
-                .build()?;
+                .focused(false);
+            if glass {
+                // Windows acrylic: the pad blurs whatever is behind it (frosted glass).
+                builder = builder.transparent(true).effects(
+                    EffectsBuilder::new().effect(Effect::Acrylic).color(Color(12, 12, 15, 150)).build(),
+                );
+            }
+            let window = builder.build()?;
             let hwnd = window.hwnd()?.0 as isize;
             let d = dock::Dock::new(hwnd, right, strip, open);
             d.tool_window();

@@ -64,7 +64,7 @@
     meta.push(`${c.source}`);
     if (c.needs_followup) meta.push(`<span class="warn">follow up · ${esc(ago(c.last_contact))}</span>`);
     else meta.push(`last ${esc(ago(c.last_contact))}`);
-    if (c.next_task && c.next_task.remind_at) meta.push(`⏰ ${esc(M.whenLabel(c.next_task.remind_at))}`);
+    if (c.next_task && c.next_task.remind_at) meta.push(`${ic("bell", "sm")} ${esc(M.whenLabel(c.next_task.remind_at))}`);
     return `<div class="card" data-client="${c.id}"><div class="t"><span>${esc(c.name)}${c.company ? ` <span class="muted">· ${esc(c.company)}</span>` : ""}</span>
       <span class="stage-chip ${c.stage}">${esc(c.stage_label)}</span></div><div class="m">${meta.map((x) => `<span>${x}</span>`).join("")}</div></div>`;
   }
@@ -73,19 +73,19 @@
     const q = C.filter.toLowerCase();
     const list = d.clients.filter((c) => !q || `${c.name} ${c.company} ${c.notes}`.toLowerCase().includes(q));
     let html = `<div class="mod-bar">
-      <button class="small primary" data-c="new">＋ Lead</button>
+      <button class="small primary" data-c="new">${ic("plus")}Lead</button>
       <input type="search" placeholder="Filter" value="${esc(C.filter)}" data-c="filter">
       <div class="seg"><button data-c="view" data-v="pipeline" class="${C.view === "pipeline" ? "on" : ""}">Pipeline</button><button data-c="view" data-v="clients" class="${C.view === "clients" ? "on" : ""}">Clients</button><button data-c="view" data-v="lost" class="${C.view === "lost" ? "on" : ""}">Lost</button></div>
     </div>`;
     if (C.view === "pipeline" && d.suggestions.length) {
-      html += `<div class="group"><h4>👀 You spent time on these. Add as leads?</h4>${d.suggestions.map((s) => `
+      html += `<div class="group"><h4>Spotted while you browsed · add as leads?</h4>${d.suggestions.map((s) => `
         <div class="suggest"><div class="t">${esc(s.title)}</div><div class="m">${esc(s.source)} · ${dur(s.secs)} · ${esc(ago(s.last_seen))}</div>
         <div class="row gap"><button class="small primary" data-c="sug-add" data-key="${s.key}">Add lead</button><button class="small ghost" data-c="sug-no" data-key="${s.key}">Not a lead</button></div></div>`).join("")}</div>`;
     }
     if (C.view === "pipeline") {
       const groups = PIPE.map((st) => [st, list.filter((c) => c.stage === st)]).filter(([, l]) => l.length);
       html += groups.map(([st, l]) => `<div class="group"><h4>${esc(d.stages.find((x) => x.key === st).label)} · ${l.length}</h4>${l.map(clientCard).join("")}</div>`).join("");
-      if (!groups.length) html += `<div class="empty"><b>No leads yet.</b>Press ＋ Lead, type <code>lead: Sara, needs a support bot, upwork, $1500</code> in the capture box, or add one from the suggestions above.</div>`;
+      if (!groups.length) html += `<div class="empty"><b>No leads yet.</b>Press Lead, type <code>lead: Sara, needs a support bot, upwork, $1500</code> in the capture box, or add one from the suggestions above.</div>`;
     } else {
       const want = C.view === "clients" ? "won" : "lost";
       const l = list.filter((c) => c.stage === want);
@@ -149,20 +149,20 @@
       <div class="seg" style="margin:10px 0;flex-wrap:wrap">${d.stages.map((s) => `<button data-x="stage" data-s="${s.key}" class="${s.key === c.stage ? "on" : ""}">${esc(s.label)}</button>`).join("")}</div>
       ${c.needs_followup ? `<div class="alert-card" style="margin:8px 0"><div class="t">No reply since ${esc(ago(c.last_contact))}</div><div class="m">Time for a friendly follow-up.</div></div>` : ""}
       <div class="row gap">
-        <button class="small" data-x="log" data-k="message">✉ Sent message</button>
-        <button class="small" data-x="log" data-k="reply">↩ Got reply</button>
-        <button class="small" data-x="log" data-k="call">📞 Had call</button>
-        <button class="small" data-x="log" data-k="proposal">📄 Sent proposal</button>
-        <button class="small ghost" data-x="log" data-k="note">＋ Note</button>
+        <button class="small" data-x="log" data-k="message">${ic("mail")}Sent message</button>
+        <button class="small" data-x="log" data-k="reply">${ic("reply")}Got reply</button>
+        <button class="small" data-x="log" data-k="call">${ic("call")}Had call</button>
+        <button class="small" data-x="log" data-k="proposal">${ic("file")}Sent proposal</button>
+        <button class="small ghost" data-x="log" data-k="note">${ic("plus")}Note</button>
       </div>
       <div id="cl-log"></div>
-      ${ai ? `<div class="row gap" style="margin-top:8px"><button class="small primary" data-x="proposal">✨ Draft proposal</button><button class="small" data-x="followup">✨ Draft follow-up</button>
+      ${ai ? `<div class="row gap" style="margin-top:8px"><button class="small primary" data-x="proposal">${ic("sparkles")}Draft proposal</button><button class="small" data-x="followup">${ic("sparkles")}Draft follow-up</button>
         <input id="cl-extra" placeholder="Extra instructions (optional)" style="flex:1;min-width:120px;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:7px;padding:3px 8px;font:inherit;font-size:12px"></div>` : ""}
       <div id="cl-ai"></div>
       ${c.stage === "won" ? `<div class="group" style="margin-top:12px"><h4>Hours this month: ${dur(d.hours_month)}${c.rate ? ` · ≈ ${money(d.hours_month / 3600 * c.rate, c.currency)}` : ""}</h4>
         ${c.match ? `<div class="muted tiny">Counting windows with: ${esc(c.match)}</div>` : `<div class="muted tiny">Set "words that identify this client's work" (Edit) to count hours automatically.</div>`}</div>` : ""}
       ${d.invoices.length ? `<div class="group"><h4>Invoices</h4>${d.invoices.map((i) => `<div class="card" data-x="inv" data-id="${i.id}"><div class="t"><span>${esc(i.number)}</span><span class="stage-chip">${esc(i.status)}</span></div><div class="m">${money(i.total, i.currency)} · due ${day(i.due_at)}</div></div>`).join("")}</div>` : ""}
-      ${d.tasks.length ? `<div class="group"><h4>Tasks</h4>${d.tasks.map((t) => `<div class="ev">${t.done_at ? "✓ " : "☐ "}${esc(t.title)} ${t.due_at ? `<span class="k">${esc(M.whenLabel(t.due_at))}</span>` : ""}</div>`).join("")}</div>` : ""}
+      ${d.tasks.length ? `<div class="group"><h4>Tasks</h4>${d.tasks.map((t) => `<div class="ev">${t.done_at ? "Done · " : ""}${esc(t.title)} ${t.due_at ? `<span class="k">${esc(M.whenLabel(t.due_at))}</span>` : ""}</div>`).join("")}</div>` : ""}
       ${c.notes ? `<div class="group"><h4>Need / job post</h4><div class="out" style="max-height:160px">${esc(c.notes)}</div></div>` : ""}
       <div class="group"><h4>History</h4>${d.events.map((ev) => `<div class="ev"><span class="k">${day(ev.ts)} · ${esc(ev.kind)}</span><br>${esc(ev.text)}</div>`).join("") || '<div class="muted">Nothing yet.</div>'}</div>
       <div class="row gap"><button class="small" data-x="edit">Edit details</button></div>`);
@@ -228,12 +228,12 @@
       <div class="m">${h.rate ? `<span>${money(h.secs / 3600 * h.rate, h.currency)} at ${money(h.rate, h.currency)}/h</span>` : "<span>set an hourly rate</span>"}${h.match ? "" : '<span class="warn">add matching words to count hours</span>'}
       <span style="flex:1"></span><button class="small" data-m="invoice" data-id="${h.client_id}">Invoice this period</button></div></div>`).join("")
       : `<div class="empty"><b>No clients yet.</b>When you win a lead, set its stage to Client. Margin then counts hours from your timeline using the client's keywords.</div>`;
-    html += `</div><div class="group"><h4>Invoices <button class="small ghost" data-m="blank-invoice" style="float:right">＋ Invoice</button></h4>`;
+    html += `</div><div class="group"><h4>Invoices <button class="small ghost" data-m="blank-invoice" style="float:right">${ic("plus")}Invoice</button></h4>`;
     html += d.invoices.length ? d.invoices.map((i) => `<div class="card" data-m="inv" data-id="${i.id}"><div class="t"><span>${esc(i.number)} · ${esc(i.client_company || i.client_name)}</span><span class="stage-chip ${i.status === "paid" ? "won" : i.status === "sent" ? "proposal" : ""}">${esc(i.status)}</span></div>
       <div class="m"><span>${money(i.total, i.currency)}</span><span class="${i.status === "sent" && i.due_at < Date.now() / 1000 ? "late" : ""}">due ${day(i.due_at)}</span></div></div>`).join("") : '<div class="muted">No invoices yet.</div>';
-    html += `</div><div class="group"><h4>Payments <button class="small ghost" data-m="payment" style="float:right">＋ Payment</button></h4>`;
+    html += `</div><div class="group"><h4>Payments <button class="small ghost" data-m="payment" style="float:right">${ic("plus")}Payment</button></h4>`;
     html += d.payments.length ? d.payments.map((p) => `<div class="ev"><b>${money(p.amount, p.currency)}</b> <span class="k">${day(p.ts)}${p.client_name ? " · " + esc(p.client_name) : ""}</span><br>${esc(p.note)}</div>`).join("") : '<div class="muted">No payments yet.</div>';
-    html += `</div><p class="muted tiny">Your name, address and payment details for invoices are in ⚙ Settings → My business.</p>`;
+    html += `</div><p class="muted tiny">Your name, address and payment details for invoices are in Settings · My business.</p>`;
     setHTML($("v-money"), html);
   }
   $("v-money").addEventListener("click", async (e) => {
@@ -276,13 +276,13 @@
     const body = openSheet(`${inv.number} · ${inv.client_company || inv.client_name}`, `
       <div class="seg" style="margin-bottom:10px">${["draft", "sent", "paid"].map((s) => `<button data-i="status" data-s="${s}" class="${inv.status === s ? "on" : ""}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}</div>
       <div class="inv-lines" id="inv-lines"></div>
-      <button class="small ghost" data-i="add">＋ Line</button>
+      <button class="small ghost" data-i="add">${ic("plus")}Line</button>
       <div class="big-num" id="inv-total" style="margin:10px 0"></div>
       <label class="field">Notes<textarea id="inv-notes" rows="2" style="width:100%;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 8px;font:inherit">${esc(inv.notes)}</textarea></label>
       <div class="row gap"><button class="small primary" data-i="save">Save</button><button class="small" data-i="open">Open printable / PDF</button><button class="small ghost" data-i="del">Delete</button></div>`);
     const draw = () => {
       $("inv-lines").innerHTML = `<div class="inv-line muted tiny"><span>Description</span><span>Qty</span><span>Rate</span><span></span></div>` + lines.map((l, i) => `
-        <div class="inv-line"><input data-l="desc" data-n="${i}" value="${esc(l.desc)}"><input data-l="qty" data-n="${i}" type="number" step="any" value="${l.qty}"><input data-l="rate" data-n="${i}" type="number" step="any" value="${l.rate}"><button data-i="rm" data-n="${i}">✕</button></div>`).join("");
+        <div class="inv-line"><input data-l="desc" data-n="${i}" value="${esc(l.desc)}"><input data-l="qty" data-n="${i}" type="number" step="any" value="${l.qty}"><input data-l="rate" data-n="${i}" type="number" step="any" value="${l.rate}"><button data-i="rm" data-n="${i}">${ic("x", "sm")}</button></div>`).join("");
       $("inv-total").textContent = money(lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.rate || 0), 0), inv.currency);
     };
     draw();
@@ -317,7 +317,7 @@
     const subs = [["prompts", "Prompts"], ["snippets", "Snippets"], ["experiments", "Experiments"], ["reading", "Reading"], ["gpu", "GPU"]];
     let html = `<div class="mod-bar"><div class="seg" style="flex-wrap:wrap">${subs.map(([k, l]) => `<button data-t="sub" data-s="${k}" class="${T.sub === k ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
     const q = T.filter.toLowerCase();
-    const bar = (label) => `<div class="mod-bar"><button class="small primary" data-t="new">＋ ${label}</button><input type="search" data-t="filter" placeholder="Filter" value="${esc(T.filter)}"></div>`;
+    const bar = (label) => `<div class="mod-bar"><button class="small primary" data-t="new">${ic("plus")}${label}</button><input type="search" data-t="filter" placeholder="Filter" value="${esc(T.filter)}"></div>`;
     if (T.sub === "prompts") {
       const l = d.prompts.filter((p) => !q || `${p.name} ${p.tags} ${p.body}`.toLowerCase().includes(q));
       html += bar("Prompt") + (l.map((p) => `<div class="card" data-t="open" data-id="${p.id}"><div class="t"><span>${esc(p.name)}</span><span class="stage-chip">v${p.version}</span></div>
@@ -337,11 +337,11 @@
       }).join("") || `<div class="empty"><b>No experiments logged.</b>Track model, settings, data and results so you can compare runs later.</div>`);
     } else if (T.sub === "reading") {
       if (d.reading_suggestions.length) {
-        html += `<div class="group"><h4>📖 Papers and articles you opened</h4>${d.reading_suggestions.map((r, i) => `<div class="suggest"><div class="t">${esc(r.title)}</div><div class="m">${dur(r.secs)} · ${esc(ago(r.last))}</div>
+        html += `<div class="group"><h4>Papers and articles you opened</h4>${d.reading_suggestions.map((r, i) => `<div class="suggest"><div class="t">${esc(r.title)}</div><div class="m">${dur(r.secs)} · ${esc(ago(r.last))}</div>
           <div class="row gap"><button class="small primary" data-t="read-add" data-n="${i}">Save to list</button></div></div>`).join("")}</div>`;
       }
       const l = d.reading.filter((r) => !q || `${r.title} ${r.notes}`.toLowerCase().includes(q));
-      html += bar("Reading") + (l.map((r) => `<div class="card" data-t="open" data-id="${r.id}"><div class="t"><span>${r.status === "read" ? "✓ " : ""}${esc(r.title)}</span>
+      html += bar("Reading") + (l.map((r) => `<div class="card" data-t="open" data-id="${r.id}"><div class="t"><span>${r.status === "read" ? '<span style="color:var(--green)">' + ic("check", "sm") + "</span> " : ""}${esc(r.title)}</span>
         <button class="small ghost" data-t="toggle-read" data-id="${r.id}">${r.status === "read" ? "Unread" : "Done"}</button></div><div class="m">${r.link ? `<span>${esc(r.link)}</span>` : ""}${r.notes ? `<span>${esc(r.notes.slice(0, 80))}</span>` : ""}</div></div>`).join("")
         || `<div class="empty"><b>Reading list is empty.</b>Papers you spend time on show up above to save.</div>`);
     } else if (T.sub === "gpu") {

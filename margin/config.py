@@ -25,6 +25,7 @@ class Config:
     strip_width: int = 56
     open_width: int = 380
     side: str = "right"  # "right" or "left"
+    glass: bool = True   # frosted-glass (acrylic) window; set false if it looks wrong on your PC
     backup_dir: str = r"E:\MarginBackups"
     backup_keep: int = 30
     # Phone push (ntfy). Topic is generated on first run.
