@@ -491,7 +491,7 @@ fn main() {
             let sep2 = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&open_i, &cap_i, &toggle_i, &sep1, &data_i, &sep2, &quit_i])?;
             TrayIconBuilder::with_id("margin")
-                .icon(Image::from_bytes(include_bytes!("../icons/32x32.png"))?)
+                .icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
                 .tooltip("Margin")
                 .menu(&menu)
                 .show_menu_on_left_click(false)

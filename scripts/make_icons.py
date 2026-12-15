@@ -71,6 +71,23 @@ def draw(size: int) -> Image.Image:
     return img.resize((size, size), Image.LANCZOS)
 
 
+def draw_tray(size: int) -> Image.Image:
+    """Tray glyph: no tile, just the screen + pad in amber with a dark reminder dot (like other tray icons)."""
+    big = size * 8
+    f = big / S
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    grad = _gradient(256).resize((big, big), Image.BICUBIC).convert("RGBA")
+    mask = Image.new("L", (big, big), 0)
+    m = ImageDraw.Draw(mask)
+    m.rounded_rectangle((70 * f, 150 * f, 650 * f, 874 * f), radius=110 * f, fill=255)   # screen
+    m.rounded_rectangle((730 * f, 150 * f, 954 * f, 874 * f), radius=112 * f, fill=255)  # pad
+    img.paste(grad, (0, 0), mask)
+    d = ImageDraw.Draw(img)
+    cx, cy, r = 842, 300, 62
+    d.ellipse(((cx - r) * f, (cy - r) * f, (cx + r) * f, (cy + r) * f), fill=INK + (255,))
+    return img.resize((size, size), Image.LANCZOS)
+
+
 def svg() -> str:
     lines = "".join(
         f'<rect x="{x0}" y="{y}" width="{x1 - x0}" height="{LINE_H}" rx="{LINE_H / 2}" fill="#F5B544" fill-opacity=".47"/>'
@@ -121,6 +138,7 @@ def main() -> None:
     frames = [draw(s) for s in ico_sizes]
     frames[-1].save(icons / "icon.ico", sizes=[(s, s) for s in ico_sizes], append_images=frames[:-1])
     frames[-1].save(ui / "icon.ico", sizes=[(s, s) for s in ico_sizes], append_images=frames[:-1])
+    draw_tray(32).save(icons / "tray.png")
     draw(256).save(ui / "icon.png")
     draw(64).save(ui / "favicon.png")
 
@@ -131,6 +149,13 @@ def main() -> None:
         sheet.alpha_composite(draw(s), (x, 270 - s))
         x += s + 10
     sheet.save(assets / "logo-sizes.png")
+    # tray preview on light and dark taskbars
+    tray = Image.new("RGBA", (120, 40), (243, 243, 243, 255))
+    tray.paste(Image.new("RGBA", (60, 40), (32, 32, 32, 255)), (60, 0))
+    for x in (12, 72):
+        t16 = draw_tray(16).resize((32, 32), Image.NEAREST)  # 16px, enlarged 2x to inspect
+        tray.alpha_composite(t16, (x, 4))
+    tray.save(assets / "tray-preview.png")
     print("icons written")
 
 
