@@ -436,13 +436,24 @@ html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) { 
 html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #pad,
 html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #strip { display: none !important; }
 html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #island { display: flex; }
+/* light theme: a light frosted island instead of the black notch */
+html[data-theme="light"] #island {
+  background: rgba(250, 250, 251, .94); color: #3f3f46;
+  border: 1px solid rgba(0, 0, 0, .09); border-top: 0;
+}
+html[data-theme="light"] #island:hover { background: #ffffff; }
+html[data-theme="light"] #island .i-text b { color: #c27a00; }
+html[data-theme="light"] #island .i-chev { color: #9a9aa3; }
+html[data-theme="light"] #island:hover .i-chev { color: #3f3f46; }
+
 /* tucked (auto-hide): only a short handle line at the very top edge */
-body[data-mode="tucked"] #island { background: transparent; padding: 0; justify-content: center; }
+body[data-mode="tucked"] #island { background: transparent !important; border: 0 !important; padding: 0; justify-content: center; }
 body[data-mode="tucked"] #island > * { display: none; }
 body[data-mode="tucked"] #island::after {
   content: ""; width: 72px; height: 100%; border-radius: 0 0 4px 4px; background: rgba(11, 11, 13, .55);
 }
-body[data-mode="tucked"] #island.ringing::after { background: #f87171; width: 120px; }
+html[data-theme="light"] body[data-mode="tucked"] #island::after { background: rgba(0, 0, 0, .28); }
+body[data-mode="tucked"] #island.ringing::after { background: #f87171 !important; width: 120px; }
 html[data-placement="top"] body { border-left: 0; }
 #island {
   height: 100vh; width: 100%; box-sizing: border-box; align-items: center; gap: 7px; padding: 0 10px 0 8px;
