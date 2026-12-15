@@ -11,7 +11,10 @@ use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-use windows_sys::Win32::UI::Shell::{SHAppBarMessage, ABE_LEFT, ABE_RIGHT, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
+use windows_sys::Win32::UI::Shell::{
+    SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETTASKBARPOS, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE,
+    ABM_SETPOS, APPBARDATA,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, SetWindowLongPtrW,
     SetWindowPos, ShowWindow,
@@ -28,7 +31,7 @@ pub struct Dock {
     registered: bool,
     pub fullscreen_hidden: bool,
     fullscreen_ticks: u8,
-    last_monitor: (i32, i32, i32, i32),
+    last_monitor: (i32, i32, i32, i32, i32, i32),
 }
 
 /// Ticks (~1.5 s each) a window must stay fullscreen before the pad hides.
@@ -41,7 +44,7 @@ fn h(v: isize) -> HWND {
 
 impl Dock {
     pub fn new(hwnd: isize, side_right: bool, strip: i32, open: i32) -> Self {
-        Dock { hwnd, right: side_right, strip, open, mode: "strip".into(), registered: false, fullscreen_hidden: false, fullscreen_ticks: 0, last_monitor: (0, 0, 0, 0) }
+        Dock { hwnd, right: side_right, strip, open, mode: "strip".into(), registered: false, fullscreen_hidden: false, fullscreen_ticks: 0, last_monitor: (0, 0, 0, 0, 0, 0) }
     }
 
     fn abd(&self) -> APPBARDATA {
@@ -83,14 +86,33 @@ impl Dock {
         if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }
     }
 
-    pub fn monitor(&self) -> RECT {
+    /// (whole monitor, usable area). The usable area excludes the taskbar even when it auto-hides,
+    /// so the pad never sits on top of the taskbar's clock and tray when it slides up.
+    pub fn monitor(&self) -> (RECT, RECT) {
         unsafe {
             let mon = MonitorFromWindow(h(self.hwnd), MONITOR_DEFAULTTOPRIMARY);
             let mut mi: MONITORINFO = std::mem::zeroed();
             mi.cbSize = size_of::<MONITORINFO>() as u32;
             GetMonitorInfoW(mon, &mut mi);
-            mi.rcMonitor
+            let (m, mut work) = (mi.rcMonitor, mi.rcWork);
+            let mut tb: APPBARDATA = std::mem::zeroed();
+            tb.cbSize = size_of::<APPBARDATA>() as u32;
+            if SHAppBarMessage(ABM_GETTASKBARPOS, &mut tb) != 0 {
+                let r = tb.rc;
+                let on_this_monitor = r.left < m.right && r.right > m.left && r.top < m.bottom && r.bottom > m.top;
+                if on_this_monitor && tb.uEdge == ABE_BOTTOM {
+                    work.bottom = work.bottom.min(r.top);
+                } else if on_this_monitor && tb.uEdge == ABE_TOP {
+                    work.top = work.top.max(r.bottom);
+                }
+            }
+            (m, work)
         }
+    }
+
+    fn layout_key(&self) -> (i32, i32, i32, i32, i32, i32) {
+        let (m, w) = self.monitor();
+        (m.left, m.top, m.right, m.bottom, w.top, w.bottom)
     }
 
     /// Reserve `reserve` CSS px of the screen edge and size the window `width` CSS px wide.
@@ -98,10 +120,12 @@ impl Dock {
         let s = self.scale();
         let reserve = (reserve as f64 * s).round() as i32;
         let width = (width as f64 * s).round() as i32;
-        let mon = self.monitor();
-        self.last_monitor = (mon.left, mon.top, mon.right, mon.bottom);
+        let (mon, work) = self.monitor();
+        self.last_monitor = self.layout_key();
         let mut abd = self.abd();
-        abd.rc = RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.bottom };
+        // Full height of the screen minus the taskbar (top/bottom come from the work area),
+        // so the strip never covers the taskbar's clock and tray.
+        abd.rc = RECT { left: mon.left, top: work.top, right: mon.right, bottom: work.bottom };
         let fix = |rc: &mut RECT, right: bool| {
             if right { rc.left = rc.right - reserve } else { rc.right = rc.left + reserve }
         };
@@ -144,7 +168,7 @@ impl Dock {
         Ok(())
     }
 
-    /// Called every ~1.5 s: hide during fullscreen apps, re-dock after a resolution change.
+    /// Called every ~1.5 s: hide during fullscreen apps, re-dock after a resolution or taskbar change.
     /// Returns true when the mode had to be re-applied.
     pub fn tick(&mut self) -> bool {
         if self.mode == "hidden" {
@@ -159,8 +183,7 @@ impl Dock {
             self.fullscreen_hidden = false;
             unsafe { ShowWindow(h(self.hwnd), SW_SHOWNOACTIVATE) };
         }
-        let mon = self.monitor();
-        if (mon.left, mon.top, mon.right, mon.bottom) != self.last_monitor {
+        if self.layout_key() != self.last_monitor {
             let m = self.mode.clone();
             let _ = self.set_mode(&m);
             return true;
