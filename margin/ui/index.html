@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Margin</title>
+<script>
+  // Apply the saved theme before anything paints (no flash).
+  (function () {
+    var pref = localStorage.getItem("margin-theme") || "system";
+    var dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  })();
+</script>
 <link rel="stylesheet" href="/style.css">
 <script>window.MARGIN_TOKEN = "__MARGIN_TOKEN__";</script>
 </head>
@@ -29,6 +37,7 @@
       <div class="time" id="h-time"></div>
     </div>
     <div class="top-actions">
+      <button class="icon" id="b-theme" title="Theme"></button>
       <button class="icon" id="b-settings" title="Settings" data-ic="sliders"></button>
       <button class="icon" id="b-pin" title="Keep open (pin)" data-ic="pin"></button>
       <button class="icon" id="b-collapse" title="Collapse to strip" data-ic="collapse"></button>
@@ -103,6 +112,14 @@
     <button class="icon" id="b-settings-close" title="Close" data-ic="x"></button>
   </div>
   <div class="sheet-body">
+    <h3 data-ic="palette">Appearance</h3>
+    <div class="seg theme-seg" id="st-theme">
+      <button data-theme-pref="system" data-ic="monitor">System</button>
+      <button data-theme-pref="light" data-ic="sun">Light</button>
+      <button data-theme-pref="dark" data-ic="moon">Dark</button>
+    </div>
+    <p class="muted tiny">System follows Windows (Settings → Personalization → Colors → app mode).</p>
+
     <h3 data-ic="phone">iPhone reminders</h3>
     <p class="muted">Your iPhone gets every reminder, even when this PC is off. Margin schedules each one on ntfy up to 3 days ahead.</p>
     <ol class="steps">

@@ -197,6 +197,7 @@ class Margin(ModulesMixin):
                 "tracking_enabled": self.cfg.tracking_enabled,
                 "activity_keep_days": self.cfg.activity_keep_days,
                 "ai_enabled": self.cfg.ai_enabled,
+                "theme": self.cfg.theme,
                 "ai_model": self.cfg.ai_model,
             },
             "phone_status": self.engine.phone_status,
@@ -365,6 +366,8 @@ class Margin(ModulesMixin):
         }
 
     def update_settings(self, body: dict) -> dict:
+        if body.get("theme") in ("system", "light", "dark"):
+            self.cfg.theme = body["theme"]
         if "ai_model" in body:
             self.cfg.ai_model = str(body["ai_model"] or "")
             self.ai.model = self.cfg.ai_model

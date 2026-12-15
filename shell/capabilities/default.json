@@ -12,6 +12,7 @@
     "allow-get-mode",
     "allow-focus-pad",
     "allow-open-data",
-    "allow-quit-app"
+    "allow-quit-app",
+    "allow-set-theme"
   ]
 }

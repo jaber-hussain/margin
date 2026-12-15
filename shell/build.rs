@@ -3,7 +3,7 @@ fn main() {
     // Tauri, so the commands it may call are listed here and granted in capabilities/default.json.
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
-            tauri_build::AppManifest::new().commands(&["set_mode", "get_mode", "focus_pad", "open_data", "quit_app"]),
+            tauri_build::AppManifest::new().commands(&["set_mode", "get_mode", "focus_pad", "open_data", "quit_app", "set_theme"]),
         ),
     )
     .expect("failed to run tauri-build");

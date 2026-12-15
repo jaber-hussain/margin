@@ -252,6 +252,22 @@ fn open_data(app: AppHandle) {
     let _ = Command::new("explorer").arg(dir).spawn();
 }
 
+/// The page tells us light/dark so the frosted-glass tint matches.
+#[tauri::command]
+fn set_theme(app: AppHandle, dark: bool) {
+    if !app.state::<Shell>().glass {
+        return;
+    }
+    if let Some(w) = pad(&app) {
+        let _ = w.set_effects(glass_effect(dark));
+    }
+}
+
+fn glass_effect(dark: bool) -> tauri::utils::config::WindowEffectsConfig {
+    let tint = if dark { Color(12, 12, 15, 150) } else { Color(246, 246, 248, 150) };
+    EffectsBuilder::new().effect(Effect::Acrylic).color(tint).build()
+}
+
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     quit(&app);
@@ -291,7 +307,7 @@ fn main() {
                 .build(),
         )
         .manage(shell)
-        .invoke_handler(tauri::generate_handler![set_mode, get_mode, focus_pad, open_data, quit_app])
+        .invoke_handler(tauri::generate_handler![set_mode, get_mode, focus_pad, open_data, quit_app, set_theme])
         .setup(move |app| {
             let handle = app.handle().clone();
 
@@ -328,9 +344,7 @@ fn main() {
                 .focused(false);
             if glass {
                 // Windows acrylic: the pad blurs whatever is behind it (frosted glass).
-                builder = builder.transparent(true).effects(
-                    EffectsBuilder::new().effect(Effect::Acrylic).color(Color(12, 12, 15, 150)).build(),
-                );
+                builder = builder.transparent(true).effects(glass_effect(true));
             }
             let window = builder.build()?;
             let hwnd = window.hwnd()?.0 as isize;

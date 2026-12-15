@@ -70,9 +70,12 @@
   }
 
   // ---------------------------------------------------------------- state
+  let themeSynced = false;
   async function refresh(force) {
     try {
       S = await api("GET", "/api/state");
+      if (!themeSynced) { themeSynced = true; applyTheme(S.settings.theme || themePref, false); }
+      else if (themePref === "system" && document.documentElement.dataset.theme !== (darkMQ.matches ? "dark" : "light")) applyTheme("system", false);
       render(force);
       if (tab === "day") loadDay();
       const mod = window.M && M.tabs[tab];
@@ -734,6 +737,26 @@
     }
     refresh();
   });
+
+  // ---------------------------------------------------------------- theme
+  const darkMQ = matchMedia("(prefers-color-scheme: dark)");
+  let themePref = localStorage.getItem("margin-theme") || "system";
+  function applyTheme(pref, save) {
+    themePref = pref;
+    const dark = pref === "dark" || (pref === "system" && darkMQ.matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    localStorage.setItem("margin-theme", pref);
+    if (TAURI) TAURI.invoke("set_theme", { dark }).catch(() => {});  // glass tint follows the theme
+    const next = { system: "Light", light: "Dark", dark: "System" }[pref];
+    $("b-theme").innerHTML = ic(pref === "system" ? "monitor" : pref === "light" ? "sun" : "moon");
+    $("b-theme").title = `Theme: ${pref[0].toUpperCase() + pref.slice(1)} (click for ${next})`;
+    document.querySelectorAll("#st-theme button").forEach((b) => b.classList.toggle("on", b.dataset.themePref === pref));
+    if (save) api("POST", "/api/settings", { theme: pref }).catch(() => {});
+  }
+  darkMQ.addEventListener("change", () => { if (themePref === "system") applyTheme("system", false); });
+  $("b-theme").addEventListener("click", () => applyTheme({ system: "light", light: "dark", dark: "system" }[themePref], true));
+  $("st-theme").addEventListener("click", (e) => { const b = e.target.closest("[data-theme-pref]"); if (b) applyTheme(b.dataset.themePref, true); });
+  applyTheme(themePref, false);
 
   // ------------------------------------------------------------- settings
   async function loadProfile() {
