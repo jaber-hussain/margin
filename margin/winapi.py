@@ -29,6 +29,9 @@ kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.IsZoomed.argtypes = [wintypes.HWND]
+user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.GetWindowLongW.restype = ctypes.c_long
 
 # Windows' own full-screen surfaces (Alt+Tab, Task View, Start, Search, lock screen): not "fullscreen apps".
 SHELL_CLASSES = {
@@ -76,6 +79,10 @@ def foreground_is_fullscreen(own_hwnd: int = 0) -> bool:
     buf = ctypes.create_unicode_buffer(128)
     user32.GetClassNameW(fg, buf, 128)
     if buf.value in SHELL_CLASSES or _exe_of(fg) in SHELL_EXES:
+        return False
+    # Maximized + title bar = a big normal window (covers the screen when the taskbar auto-hides).
+    WS_CAPTION = 0x00C00000
+    if user32.IsZoomed(fg) and (user32.GetWindowLongW(fg, -16) & WS_CAPTION) == WS_CAPTION:
         return False
     r = RECT()
     user32.GetWindowRect(fg, ctypes.byref(r))

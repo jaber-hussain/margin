@@ -24,9 +24,9 @@ use windows_sys::Win32::UI::Shell::{
     ABM_SETPOS, APPBARDATA,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow,
-    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+    GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsZoomed,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GWL_EXSTYLE, GWL_STYLE, WS_CAPTION, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, WM_USER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
@@ -282,6 +282,12 @@ pub fn foreground_is_fullscreen(own: isize) -> bool {
             return false; // desktop, taskbar, Alt+Tab, Task View, Start, Search
         }
         if is_shell_process(fg) {
+            return false;
+        }
+        // A maximized window with a title bar is just a big normal window. With an auto-hiding taskbar it
+        // covers the whole screen, but it isn't a game or video. Real fullscreen drops the title bar.
+        let style = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
+        if IsZoomed(fg) != 0 && (style & WS_CAPTION) == WS_CAPTION {
             return false;
         }
         let mut r: RECT = std::mem::zeroed();
