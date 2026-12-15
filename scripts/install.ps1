@@ -42,6 +42,6 @@ $s.Save()
 Write-Host "Shortcut: $lnk"
 
 # 4. Launch now
-if ($targs) { Start-Process -FilePath $target -ArgumentList $targs -WorkingDirectory $root }
-else { Start-Process -FilePath $target -WorkingDirectory $root }
+# Launched through Explorer so Margin keeps running after this window closes.
+Start-Process -FilePath "explorer.exe" -ArgumentList "`"$target`""
 Write-Host "Margin started ($target)."
