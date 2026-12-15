@@ -27,6 +27,35 @@ kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+
+# Windows' own full-screen surfaces (Alt+Tab, Task View, Start, Search, lock screen): not "fullscreen apps".
+SHELL_CLASSES = {
+    "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow",
+    "MultitaskingViewFrame", "TaskSwitcherWnd", "TaskSwitcherOverlayWnd", "ForegroundStaging",
+    "Windows.UI.Core.CoreWindow",
+}
+SHELL_EXES = {
+    "explorer.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe", "searchhost.exe",
+    "searchapp.exe", "lockapp.exe", "textinputhost.exe", "shellhost.exe",
+}
+
+
+def _exe_of(hwnd) -> str:
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(512)
+        size = wintypes.DWORD(512)
+        if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value.rsplit("\\", 1)[-1].lower()
+        return ""
+    finally:
+        kernel32.CloseHandle(h)
 
 MONITOR_DEFAULTTOPRIMARY = 1
 
@@ -44,9 +73,9 @@ def foreground_is_fullscreen(own_hwnd: int = 0) -> bool:
     fg = user32.GetForegroundWindow()
     if not fg or fg == own_hwnd:
         return False
-    buf = ctypes.create_unicode_buffer(64)
-    user32.GetClassNameW(fg, buf, 64)
-    if buf.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+    buf = ctypes.create_unicode_buffer(128)
+    user32.GetClassNameW(fg, buf, 128)
+    if buf.value in SHELL_CLASSES or _exe_of(fg) in SHELL_EXES:
         return False
     r = RECT()
     user32.GetWindowRect(fg, ctypes.byref(r))

@@ -7,12 +7,14 @@
 //!   hidden  out of the way (also automatic while a fullscreen game/video is in front)
 
 use std::mem::size_of;
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
+use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Shell::{SHAppBarMessage, ABE_LEFT, ABE_RIGHT, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow,
     GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, WM_USER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
@@ -25,8 +27,13 @@ pub struct Dock {
     pub mode: String,
     registered: bool,
     pub fullscreen_hidden: bool,
+    fullscreen_ticks: u8,
     last_monitor: (i32, i32, i32, i32),
 }
+
+/// Ticks (~1.5 s each) a window must stay fullscreen before the pad hides.
+/// Quick overlays (Alt+Tab, Win+Tab, Start) never last that long.
+const FULLSCREEN_TICKS: u8 = 2;
 
 fn h(v: isize) -> HWND {
     v as HWND
@@ -34,7 +41,7 @@ fn h(v: isize) -> HWND {
 
 impl Dock {
     pub fn new(hwnd: isize, side_right: bool, strip: i32, open: i32) -> Self {
-        Dock { hwnd, right: side_right, strip, open, mode: "strip".into(), registered: false, fullscreen_hidden: false, last_monitor: (0, 0, 0, 0) }
+        Dock { hwnd, right: side_right, strip, open, mode: "strip".into(), registered: false, fullscreen_hidden: false, fullscreen_ticks: 0, last_monitor: (0, 0, 0, 0) }
     }
 
     fn abd(&self) -> APPBARDATA {
@@ -144,7 +151,8 @@ impl Dock {
             return false;
         }
         let fs = foreground_is_fullscreen(self.hwnd);
-        if fs && !self.fullscreen_hidden {
+        self.fullscreen_ticks = if fs { self.fullscreen_ticks.saturating_add(1) } else { 0 };
+        if self.fullscreen_ticks >= FULLSCREEN_TICKS && !self.fullscreen_hidden {
             self.fullscreen_hidden = true;
             unsafe { ShowWindow(h(self.hwnd), SW_HIDE) };
         } else if !fs && self.fullscreen_hidden {
@@ -167,10 +175,18 @@ pub fn foreground_is_fullscreen(own: isize) -> bool {
         if fg.is_null() || fg as isize == own {
             return false;
         }
-        let mut buf = [0u16; 64];
-        let n = GetClassNameW(fg, buf.as_mut_ptr(), 64);
+        let mut buf = [0u16; 128];
+        let n = GetClassNameW(fg, buf.as_mut_ptr(), 128);
         let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
-        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+        if matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+                | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd"
+                | "TaskSwitcherOverlayWnd" | "ForegroundStaging" | "Windows.UI.Core.CoreWindow"
+        ) {
+            return false; // desktop, taskbar, Alt+Tab, Task View, Start, Search
+        }
+        if is_shell_process(fg) {
             return false;
         }
         let mut r: RECT = std::mem::zeroed();
@@ -181,5 +197,34 @@ pub fn foreground_is_fullscreen(own: isize) -> bool {
         GetMonitorInfoW(mon, &mut mi);
         let m = mi.rcMonitor;
         r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
+/// Windows' own shell surfaces (Alt+Tab, Task View, Start, Search, lock screen) are not "fullscreen apps".
+fn is_shell_process(hwnd: HWND) -> bool {
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return false;
+        }
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(h);
+        if !ok {
+            return false;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
+        let exe = path.rsplit('\\').next().unwrap_or("");
+        matches!(
+            exe,
+            "explorer.exe" | "shellexperiencehost.exe" | "startmenuexperiencehost.exe" | "searchhost.exe"
+                | "searchapp.exe" | "lockapp.exe" | "textinputhost.exe" | "shellhost.exe"
+        )
     }
 }
