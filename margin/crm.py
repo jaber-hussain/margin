@@ -1,0 +1,296 @@
+"""Client Hunt + Freelance Desk.
+
+One `clients` table holds everyone from a fresh lead to a paying client (stage "won").
+  * pipeline stages, a contact log, and follow-up reminders
+  * lead spotting: job posts / profiles you spent time on (from the activity timeline)
+  * hours per client: timeline entries whose window title matches the client's keywords
+  * invoices built from those hours, payments, monthly earnings
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import re
+from datetime import date, datetime, timedelta
+
+from .db import Store, now_ts
+
+STAGES = ["found", "messaged", "replied", "call", "proposal", "won", "lost"]
+STAGE_LABEL = {"found": "Found", "messaged": "Messaged", "replied": "Replied", "call": "Call",
+               "proposal": "Proposal", "won": "Client", "lost": "Lost"}
+SOURCES = ["upwork", "linkedin", "fiverr", "referral", "email", "other"]
+# Days of silence before a lead in that stage needs a nudge.
+FOLLOW_AFTER = {"messaged": 3, "replied": 2, "call": 2, "proposal": 4}
+CONTACT_KINDS = ("message", "call", "proposal", "reply")
+
+
+# ================================================================ pipeline
+def client_view(store: Store, c: dict, now: int) -> dict:
+    last = store.one(
+        "SELECT MAX(ts) AS t FROM client_events WHERE client_id=? AND kind IN ('message','call','proposal','reply','stage')",
+        (c["id"],),
+    )
+    last_ts = (last or {}).get("t") or c["created_at"]
+    open_followup = store.one(
+        "SELECT id, remind_at FROM tasks WHERE client_id=? AND done_at IS NULL AND deleted_at IS NULL ORDER BY remind_at LIMIT 1",
+        (c["id"],),
+    )
+    days = FOLLOW_AFTER.get(c["stage"])
+    needs = bool(days and now - last_ts > days * 86400 and not open_followup)
+    return {**c, "last_contact": last_ts, "needs_followup": needs, "next_task": open_followup,
+            "stage_label": STAGE_LABEL.get(c["stage"], c["stage"])}
+
+
+def list_clients(store: Store) -> list[dict]:
+    now = now_ts()
+    rows = store.rows("clients", order="updated_at DESC")
+    return [client_view(store, c, now) for c in rows]
+
+
+def followups(store: Store) -> list[dict]:
+    return [c for c in list_clients(store) if c["needs_followup"]]
+
+
+def add_event(store: Store, cid: int, kind: str, text: str = "", ts: int | None = None) -> dict:
+    eid = store.x("INSERT INTO client_events(client_id,ts,kind,text) VALUES(?,?,?,?)", (cid, ts or now_ts(), kind, text))
+    store.x("UPDATE clients SET updated_at=? WHERE id=?", (now_ts(), cid))
+    return store.one("SELECT * FROM client_events WHERE id=?", (eid,))
+
+
+def events(store: Store, cid: int) -> list[dict]:
+    return store.q("SELECT * FROM client_events WHERE client_id=? ORDER BY ts DESC, id DESC", (cid,))
+
+
+def set_stage(store: Store, cid: int, stage: str) -> dict:
+    if stage not in STAGES:
+        raise ValueError(f"unknown stage {stage}")
+    c = store.get("clients", cid)
+    if c and c["stage"] != stage:
+        store.update("clients", cid, {"stage": stage})
+        add_event(store, cid, "stage", f"{STAGE_LABEL[c['stage']]} → {STAGE_LABEL[stage]}")
+    return store.get("clients", cid)
+
+
+def log_contact(store: Store, cid: int, kind: str, text: str, follow_days: int | None) -> dict:
+    """Log a message/call/proposal/reply; move the stage forward; optionally schedule a follow-up."""
+    c = store.get("clients", cid)
+    if not c:
+        raise ValueError("no such client")
+    add_event(store, cid, kind, text)
+    nxt = {"message": "messaged", "proposal": "proposal", "call": "call", "reply": "replied"}.get(kind)
+    if nxt and STAGES.index(nxt) > STAGES.index(c["stage"]) and c["stage"] not in ("won", "lost"):
+        set_stage(store, cid, nxt)
+    task = None
+    if follow_days:
+        # Replace any older open follow-up for this client.
+        store.x("UPDATE tasks SET deleted_at=? WHERE client_id=? AND done_at IS NULL AND deleted_at IS NULL AND title LIKE 'Follow up%'",
+                (now_ts(), cid))
+        when = datetime.combine(date.today() + timedelta(days=follow_days), datetime.min.time()).replace(hour=10).astimezone()
+        task = store.add_task(f"Follow up with {c['name']}" + (f" ({c['company']})" if c["company"] else ""),
+                              due_at=int(when.timestamp()), remind_at=int(when.timestamp()), client_id=cid)
+    return {"client": store.get("clients", cid), "task": task}
+
+
+# ============================================================ lead spotting
+_LEAD_PATTERNS = [
+    ("upwork", re.compile(r"^(?P<t>.+?)\s+[-–|]\s+Upwork\b", re.I),
+     {"find work", "upwork", "messages", "my jobs", "proposals", "best matches", "job feed", "saved jobs", "most recent",
+      "my stats", "reports", "contracts", "notifications", "talent", "freelancer plus"}),
+    ("linkedin", re.compile(r"^(?:\(\d+\)\s*)?(?P<t>.+?)\s*\|\s*LinkedIn\b", re.I),
+     {"feed", "messaging", "jobs", "my network", "notifications", "search", "linkedin", "home", "sales navigator",
+      "people you may know", "invitations"}),
+    ("fiverr", re.compile(r"^(?P<t>.+?)\s+[-–|]\s+Fiverr\b", re.I), {"fiverr", "inbox", "dashboard", "orders"}),
+    ("other", re.compile(r"^(?P<t>.+?)\s+[-–|]\s+(?:Freelancer|Contra|Toptal|Wellfound|Indeed)\b", re.I), set()),
+]
+LEAD_MIN_SECS = 90
+
+
+def lead_key(source: str, title: str) -> str:
+    return hashlib.sha1(f"{source}:{title.lower()}".encode()).hexdigest()[:12]
+
+
+def lead_suggestions(store: Store, days: int = 3) -> list[dict]:
+    since = now_ts() - days * 86400
+    rows = store.q("SELECT title, start_ts, end_ts FROM activity WHERE kind='active' AND end_ts>? AND title<>''", (since,))
+    seen: dict[str, dict] = {}
+    for r in rows:
+        title = r["title"].replace("​", "")
+        for source, rx, generic in _LEAD_PATTERNS:
+            m = rx.search(title)
+            if not m:
+                continue
+            t = re.sub(r"\s+and \d+ more pages?$", "", m.group("t")).strip(" -|")
+            if not t or t.lower() in generic or len(t) < 4:
+                break
+            k = lead_key(source, t)
+            d = seen.setdefault(k, {"key": k, "source": source, "title": t, "secs": 0, "last_seen": 0})
+            d["secs"] += r["end_ts"] - r["start_ts"]
+            d["last_seen"] = max(d["last_seen"], r["end_ts"])
+            break
+    dismissed = set(json.loads(store.get_kv("lead_dismissed", "[]") or "[]"))
+    taken = {r["source_ref"] for r in store.q("SELECT source_ref FROM clients WHERE source_ref IS NOT NULL")}
+    out = [d for d in seen.values() if d["secs"] >= LEAD_MIN_SECS and d["key"] not in dismissed and d["key"] not in taken]
+    return sorted(out, key=lambda d: -d["last_seen"])[:12]
+
+
+def dismiss_lead(store: Store, key: str) -> None:
+    keys = json.loads(store.get_kv("lead_dismissed", "[]") or "[]")
+    if key not in keys:
+        keys.append(key)
+    store.set_kv("lead_dismissed", json.dumps(keys[-500:]))
+
+
+def lead_from_suggestion(store: Store, key: str, source: str, title: str) -> dict:
+    name = title
+    company = ""
+    if source == "linkedin" and " - " in title:  # "Jane Doe - Head of Ops - Acme"
+        parts = [p.strip() for p in title.split(" - ")]
+        name, company = parts[0], parts[-1] if len(parts) > 1 else ""
+    c = store.insert("clients", {"name": name[:120], "company": company[:120], "source": source, "source_ref": key,
+                                 "stage": "found", "notes": f"Spotted on {source}: {title}"})
+    add_event(store, c["id"], "note", f"Added from what you were viewing on {source}")
+    return c
+
+
+# ========================================================== hours / desk
+def keywords(c: dict) -> list[str]:
+    raw = c.get("match") or c.get("company") or ""
+    return [k.strip().lower() for k in raw.split(",") if len(k.strip()) >= 3]
+
+
+def hours_by_client(store: Store, start: int, end: int, clients: list[dict] | None = None) -> dict[int, dict]:
+    """{client_id: {"secs": total, "days": {"YYYY-MM-DD": secs}}} for active time whose title matches."""
+    clients = clients if clients is not None else [c for c in store.rows("clients") if c["stage"] == "won"]
+    matchers = [(c["id"], keywords(c)) for c in clients]
+    matchers = [(cid, kws) for cid, kws in matchers if kws]
+    out: dict[int, dict] = {}
+    if not matchers:
+        return out
+    for r in store.activity_between(start, end):
+        if r["kind"] != "active":
+            continue
+        text = f"{r['app']} {r['title']}".lower()
+        for cid, kws in matchers:
+            if any(k in text for k in kws):
+                secs = max(0, min(r["end_ts"], end) - max(r["start_ts"], start))
+                d = out.setdefault(cid, {"secs": 0, "days": {}})
+                d["secs"] += secs
+                day = datetime.fromtimestamp(r["start_ts"]).date().isoformat()
+                d["days"][day] = d["days"].get(day, 0) + secs
+                break
+    return out
+
+
+def period_bounds(period: str, today: date | None = None) -> tuple[int, int]:
+    today = today or date.today()
+    if period == "week":
+        start = today - timedelta(days=today.weekday())
+        end = start + timedelta(days=7)
+    elif period == "last_month":
+        first = today.replace(day=1)
+        end = first
+        start = (first - timedelta(days=1)).replace(day=1)
+    else:  # month
+        start = today.replace(day=1)
+        end = (start + timedelta(days=32)).replace(day=1)
+    ts = lambda d: int(datetime.combine(d, datetime.min.time()).astimezone().timestamp())  # noqa: E731
+    return ts(start), ts(end)
+
+
+def next_invoice_number(store: Store) -> str:
+    year = date.today().year
+    rows = store.q("SELECT number FROM invoices WHERE number LIKE ?", (f"INV-{year}-%",))
+    n = max([int(r["number"].rsplit("-", 1)[1]) for r in rows if r["number"].rsplit("-", 1)[1].isdigit()] or [0])
+    return f"INV-{year}-{n + 1:03d}"
+
+
+def build_invoice(store: Store, cid: int, start: int, end: int, rate: float | None = None,
+                  extra_lines: list[dict] | None = None, due_days: int = 14) -> dict:
+    c = store.get("clients", cid)
+    if not c:
+        raise ValueError("no such client")
+    rate = float(rate if rate is not None else c["rate"] or 0)
+    hrs = hours_by_client(store, start, end, [c]).get(cid, {"days": {}})
+    lines = []
+    for day, secs in sorted(hrs["days"].items()):
+        h = round(secs / 3600 * 4) / 4  # quarter hours
+        if h > 0:
+            lines.append({"desc": f"Work on {datetime.fromisoformat(day).strftime('%a %d %b')}", "qty": h, "rate": rate})
+    lines += extra_lines or []
+    total = round(sum(float(l["qty"]) * float(l["rate"]) for l in lines), 2)
+    now = now_ts()
+    return store.insert("invoices", {
+        "client_id": cid, "number": next_invoice_number(store), "issued_at": now, "due_at": now + due_days * 86400,
+        "status": "draft", "currency": c["currency"] or "USD", "lines": json.dumps(lines), "total": total,
+        "notes": f"Period: {datetime.fromtimestamp(start):%d %b %Y} – {datetime.fromtimestamp(end - 1):%d %b %Y}",
+    })
+
+
+def recompute_total(store: Store, inv_id: int, lines: list[dict]) -> dict:
+    total = round(sum(float(l.get("qty") or 0) * float(l.get("rate") or 0) for l in lines), 2)
+    return store.update("invoices", inv_id, {"lines": json.dumps(lines), "total": total})
+
+
+def mark_paid(store: Store, inv_id: int) -> dict:
+    inv = store.get("invoices", inv_id)
+    store.update("invoices", inv_id, {"status": "paid", "paid_at": now_ts()})
+    store.insert("payments", {"client_id": inv["client_id"], "invoice_id": inv_id, "ts": now_ts(),
+                              "amount": inv["total"], "currency": inv["currency"], "note": f"Invoice {inv['number']}"})
+    add_event(store, inv["client_id"], "payment", f"Paid {inv['currency']} {inv['total']:.2f} ({inv['number']})")
+    return store.get("invoices", inv_id)
+
+
+def earnings(store: Store, months: int = 6) -> dict:
+    today = date.today().replace(day=1)
+    buckets = []
+    for i in range(months - 1, -1, -1):
+        y, m = today.year, today.month - i
+        while m <= 0:
+            m += 12
+            y -= 1
+        start = date(y, m, 1)
+        end = (start + timedelta(days=32)).replace(day=1)
+        s = int(datetime.combine(start, datetime.min.time()).astimezone().timestamp())
+        e = int(datetime.combine(end, datetime.min.time()).astimezone().timestamp())
+        total = store.one("SELECT COALESCE(SUM(amount),0) AS t FROM payments WHERE deleted_at IS NULL AND ts>=? AND ts<?", (s, e))["t"]
+        buckets.append({"month": start.strftime("%b"), "total": round(total, 2)})
+    outstanding = store.one(
+        "SELECT COALESCE(SUM(total),0) AS t, COUNT(*) AS n FROM invoices WHERE deleted_at IS NULL AND status='sent'")
+    overdue = store.one(
+        "SELECT COUNT(*) AS n FROM invoices WHERE deleted_at IS NULL AND status='sent' AND due_at<?", (now_ts(),))["n"]
+    return {"months": buckets, "this_month": buckets[-1]["total"], "last_month": buckets[-2]["total"] if months > 1 else 0,
+            "outstanding": round(outstanding["t"], 2), "outstanding_count": outstanding["n"], "overdue": overdue}
+
+
+def invoice_html(inv: dict, client: dict, profile: dict) -> str:
+    e = lambda s: html.escape(str(s or ""))  # noqa: E731
+    lines = json.loads(inv["lines"] or "[]")
+    cur = e(inv["currency"])
+    rows = "".join(
+        f"<tr><td>{e(l.get('desc'))}</td><td class=n>{float(l.get('qty') or 0):g}</td>"
+        f"<td class=n>{float(l.get('rate') or 0):,.2f}</td><td class=n>{float(l.get('qty') or 0) * float(l.get('rate') or 0):,.2f}</td></tr>"
+        for l in lines)
+    d = lambda ts: datetime.fromtimestamp(ts).strftime("%d %B %Y")  # noqa: E731
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{e(inv['number'])}</title>
+<style>
+body{{font:14px/1.5 "Segoe UI",system-ui,sans-serif;color:#1d1d21;max-width:760px;margin:40px auto;padding:0 24px}}
+h1{{font-size:28px;margin:0}} .top{{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:32px}}
+.muted{{color:#6b6e76}} table{{width:100%;border-collapse:collapse;margin:24px 0}} th,td{{padding:8px 6px;border-bottom:1px solid #e4e4e7;text-align:left}}
+th{{font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:#6b6e76}} .n{{text-align:right;font-variant-numeric:tabular-nums}}
+.total td{{border:0;font-weight:700;font-size:16px}} .box{{background:#f6f6f7;border-radius:8px;padding:12px 14px;white-space:pre-wrap}}
+.badge{{display:inline-block;padding:2px 10px;border-radius:12px;background:#ffc43d;font-weight:600;font-size:12px}}
+@media print{{.noprint{{display:none}} body{{margin:0 auto}}}}
+</style></head><body>
+<p class="noprint muted">Press Ctrl+P and choose "Save as PDF" to send this invoice.</p>
+<div class="top"><div><h1>Invoice</h1><div class="muted">{e(inv['number'])}</div></div>
+<div style="text-align:right"><b>{e(profile.get('name'))}</b><br><span class="muted" style="white-space:pre-wrap">{e(profile.get('address'))}</span><br>{e(profile.get('email'))}</div></div>
+<div class="top"><div><div class="muted">Bill to</div><b>{e(client['company'] or client['name'])}</b><br>{e(client['name'] if client['company'] else '')}<br>{e(client['contact'])}</div>
+<div style="text-align:right"><div class="muted">Issued</div>{d(inv['issued_at'])}<div class="muted" style="margin-top:6px">Due</div>{d(inv['due_at'])}
+<div style="margin-top:6px"><span class="badge">{e(inv['status']).upper()}</span></div></div></div>
+<table><thead><tr><th>Description</th><th class=n>Hours / qty</th><th class=n>Rate ({cur})</th><th class=n>Amount ({cur})</th></tr></thead>
+<tbody>{rows}</tbody><tfoot><tr class="total"><td colspan=3 class=n>Total</td><td class=n>{cur} {inv['total']:,.2f}</td></tr></tfoot></table>
+{f'<p class="muted">{e(inv["notes"])}</p>' if inv['notes'] else ''}
+{f'<div class="muted">Payment details</div><div class="box">{e(profile.get("payment"))}</div>' if profile.get('payment') else ''}
+</body></html>"""

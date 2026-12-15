@@ -1,0 +1,867 @@
+/* Margin pad UI. Plain JS, talks to the local Python API. */
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const NOTE_COLORS = ["yellow", "green", "blue", "pink", "purple", "gray"];
+  // Only touch the DOM when the markup really changed (keeps clicks and focus stable).
+  const setHTML = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; return true; } return false; };
+
+  let S = null;           // last state from the server
+  let tab = "today";
+  let kind = null;        // forced capture kind (null = auto)
+  let guessKind = "note";
+  let undo = null;
+  let hoverOpened = false;
+  let leaveTimer = null;
+
+  // ------------------------------------------------------------------ api
+  async function api(method, path, body) {
+    const res = await fetch(path, {
+      method,
+      headers: { "Content-Type": "application/json", "X-Margin-Token": window.MARGIN_TOKEN },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({ ok: false, error: "bad response" }));
+    if (!res.ok || data.ok === false) throw new Error(data.error || res.statusText);
+    return data.data;
+  }
+
+  // ----------------------------------------------------------- time words
+  const pad2 = (n) => String(n).padStart(2, "0");
+  function clock(d) {
+    let h = d.getHours(); const m = pad2(d.getMinutes()); const ap = h >= 12 ? "PM" : "AM";
+    h = h % 12 || 12; return `${h}:${m} ${ap}`;
+  }
+  function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+  function whenLabel(ts) {
+    if (!ts) return "";
+    const now = new Date(); const d = new Date(ts * 1000);
+    const diff = (d - now) / 60000; // minutes
+    const days = Math.round((dayStart(d) - dayStart(now)) / 86400000);
+    if (Math.abs(diff) < 60) {
+      const m = Math.round(Math.abs(diff));
+      if (m < 1) return "now";
+      return diff > 0 ? `in ${m} min` : `${m} min ago`;
+    }
+    if (days === 0) return (diff > 0 ? `in ${Math.round(diff / 60)} h · ` : "") + clock(d);
+    if (days === 1) return "Tomorrow " + clock(d);
+    if (days === -1) return "Yesterday " + clock(d);
+    if (days > 1 && days < 7) return d.toLocaleDateString(undefined, { weekday: "short" }) + " " + clock(d);
+    return d.toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " " + clock(d);
+  }
+  function dur(secs) {
+    secs = Math.max(0, Math.round(secs));
+    if (secs < 60) return "<1m";
+    const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60);
+    return h ? `${h}h ${pad2(m)}m` : `${m}m`;
+  }
+  function shortDur(secs) {
+    const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60);
+    return h ? `${h}h${m ? pad2(m) : ""}` : `${m}m`;
+  }
+  function ago(ts) {
+    const s = Date.now() / 1000 - ts;
+    if (s < 60) return "just now";
+    if (s < 3600) return Math.floor(s / 60) + "m ago";
+    if (s < 86400) return Math.floor(s / 3600) + "h ago";
+    return Math.floor(s / 86400) + "d ago";
+  }
+
+  // ---------------------------------------------------------------- state
+  async function refresh(force) {
+    try {
+      S = await api("GET", "/api/state");
+      render(force);
+      if (tab === "day") loadDay();
+      const mod = window.M && M.tabs[tab];
+      if (mod && mod.refresh) mod.refresh();
+    } catch (e) {
+      $("f-text").textContent = "Can't reach Margin core: " + e.message;
+    }
+  }
+
+  function render(force) {
+    if (!S) return;
+    document.body.dataset.mode = S.mode;
+    renderClock();
+    renderStrip();
+    renderAlerts();
+    renderBrief();
+    const ae = document.activeElement;
+    const editing = ae && ae.closest && ae.closest(".scroll") && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable);
+    if (!editing || force === true) renderViews();
+    renderFooter();
+    if (!$("settings").classList.contains("hidden")) renderSettings();
+  }
+
+  function openTasks() { return S.tasks.filter((t) => !t.done_at); }
+
+  // ---------------------------------------------------------------- strip
+  function renderClock() {
+    const now = new Date();
+    $("h-day").textContent = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+    $("h-time").textContent = clock(now);
+    let h = now.getHours() % 12 || 12;
+    $("s-clock").innerHTML = `${h}:${pad2(now.getMinutes())}<small>${now.toLocaleDateString(undefined, { weekday: "short" })} ${now.getDate()}</small>`;
+  }
+
+  function renderStrip() {
+    const n = S.alerts.length;
+    $("s-alerts").textContent = n;
+    $("s-alerts").classList.toggle("hidden", n === 0);
+    const end = dayStart(new Date()).getTime() / 1000 + 86400;
+    const today = openTasks().filter((t) => t.due_at && t.due_at < end).length;
+    $("s-today").querySelector(".n").textContent = today;
+    const next = openTasks().filter((t) => t.remind_state === "pending" && t.remind_at).sort((a, b) => a.remind_at - b.remind_at)[0];
+    $("s-active").querySelector(".n").textContent = shortDur(S.activity.active_today);
+    $("s-next").textContent = next ? `${whenLabel(next.remind_at)} · ${next.title}` : "";
+  }
+
+  // --------------------------------------------------------------- alerts
+  function renderAlerts() {
+    const live = S.alerts.filter((a) => !a.missed);
+    const missed = S.alerts.filter((a) => a.missed);
+    const card = (a) => `
+      <div class="alert-card ${a.missed ? "missed" : ""}" data-alert="${a.id}" data-task="${a.task_id}">
+        <div class="t">${esc(a.title)}</div>
+        <div class="m">${a.missed ? "Was due " : "Due "}${esc(whenLabel(a.due_at))}${a.repeat ? " · ↻ routine" : ""}</div>
+        <div class="acts">
+          <button class="small primary" data-act="done">Done</button>
+          <button class="small" data-act="snooze" data-min="10">10 min</button>
+          <button class="small" data-act="snooze" data-min="60">1 hour</button>
+          <button class="small" data-act="snooze" data-min="tomorrow">Tomorrow</button>
+          <button class="small ghost" data-act="ack">Dismiss</button>
+        </div>
+      </div>`;
+    let html = "";
+    if (live.length) html += `<div class="alert-group"><h4>⏰ Ringing now</h4>${live.map(card).join("")}</div>`;
+    if (missed.length) html += `<div class="alert-group"><h4>While you were away <button data-act="ack-all">Clear all</button></h4>${missed.map(card).join("")}</div>`;
+    setHTML($("alerts"), html);
+  }
+
+  // ---------------------------------------------------------------- brief
+  let briefBusy = false;
+  function renderBrief() {
+    const b = S.brief;
+    let html = "";
+    if (b && !b.dismissed) {
+      html = `<div class="brief"><div class="h">☀ ${esc(b.headline)}</div><ul>${b.bullets.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+        <div class="row gap"><button class="small primary" data-brief="dismiss">Got it</button><button class="small ghost" data-brief="make">Refresh</button></div></div>`;
+    } else if (!b && aiOn() && new Date().getHours() >= 5) {
+      html = `<div class="brief-make"><button class="small" data-brief="make">${briefBusy ? '<span class="spin"></span>Writing your brief…' : "☀ Make my morning brief"}</button></div>`;
+    }
+    setHTML($("brief"), html);
+  }
+  $("brief").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-brief]"); if (!b || briefBusy) return;
+    if (b.dataset.brief === "dismiss") { await api("POST", "/api/brief/dismiss"); return refresh(true); }
+    briefBusy = true; S.brief = null; renderBrief();
+    try { await api("POST", "/api/brief"); } catch (err) { toastMsg(err.message); }
+    briefBusy = false; refresh(true);
+  });
+
+  $("alerts").addEventListener("click", async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.act === "ack-all") { await api("POST", "/api/alerts/ack_all"); return refresh(true); }
+    const c = b.closest(".alert-card"); const aid = c.dataset.alert; const tid = c.dataset.task;
+    if (b.dataset.act === "done") await api("POST", `/api/tasks/${tid}/done`, { done: true });
+    if (b.dataset.act === "ack") await api("POST", `/api/alerts/${aid}/ack`);
+    if (b.dataset.act === "snooze") {
+      let min = b.dataset.min;
+      if (min === "tomorrow") { const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(9, 0, 0, 0); min = Math.round((t - Date.now()) / 60000); }
+      await api("POST", `/api/tasks/${tid}/snooze`, { minutes: Number(min) });
+    }
+    refresh(true);
+  });
+
+  // ---------------------------------------------------------------- views
+  function renderViews() {
+    const open = openTasks();
+    document.querySelector('[data-tab="tasks"]').innerHTML = `Tasks<span class="count">${open.length || ""}</span>`;
+    document.querySelector('[data-tab="notes"]').innerHTML = `Notes<span class="count">${S.notes.length || ""}</span>`;
+    const nudge = (S.followups || []).length + (S.lead_suggestions || 0);
+    document.querySelector('[data-tab="clients"]').innerHTML = `Clients${nudge ? `<span class="badge">${nudge}</span>` : ""}`;
+    renderToday(open);
+    renderTasks(open);
+    renderNotes();
+  }
+
+  function taskHTML(t) {
+    const now = Date.now() / 1000;
+    const meta = [];
+    if (t.due_at) {
+      const cls = !t.done_at && t.due_at < now ? "late" : t.due_at - now < 3600 ? "soon" : "";
+      meta.push(`<span class="${cls}">${t.remind_at ? "⏰" : "📅"} ${esc(whenLabel(t.due_at))}</span>`);
+    }
+    if (t.repeat_label) meta.push(`<span>↻ ${esc(t.repeat_label)}</span>`);
+    if (t.phone_seq && t.phone_for && t.phone_for > now && !t.done_at) meta.push(`<span title="Scheduled on your phone">📱</span>`);
+    return `
+      <div class="task ${t.done_at ? "done" : ""}" data-id="${t.id}">
+        <button class="check" data-act="toggle" title="${t.repeat ? "Done for now" : "Done"}">✓</button>
+        <div class="body">
+          <div class="title" data-act="title">${esc(t.title)}</div>
+          ${meta.length ? `<div class="meta">${meta.join("")}</div>` : ""}
+        </div>
+        <div class="tools">
+          <button data-act="when" title="Set time / reminder">⏰</button>
+          <button data-act="delete" title="Delete">🗑</button>
+        </div>
+      </div>`;
+  }
+
+  function group(title, items, cls = "") {
+    if (!items.length) return "";
+    return `<div class="group"><h4 class="${cls}">${title}</h4>${items.map(taskHTML).join("")}</div>`;
+  }
+
+  function renderToday(open) {
+    const now = Date.now() / 1000;
+    const endToday = dayStart(new Date()).getTime() / 1000 + 86400;
+    const overdue = open.filter((t) => t.due_at && t.due_at < now && !t.repeat);
+    const today = open.filter((t) => t.due_at && t.due_at >= now && t.due_at < endToday);
+    const soon = open.filter((t) => t.due_at && t.due_at >= endToday && t.due_at < endToday + 6 * 86400);
+    const doneToday = S.tasks.filter((t) => t.done_at && t.done_at >= endToday - 86400);
+    let html = group("Overdue", overdue, "red") + group("Today", today) + group("Next 7 days", soon);
+    if ((S.followups || []).length) {
+      html = `<div class="group"><h4>💬 Follow up (no reply yet)</h4>${S.followups.map((c) => `
+        <div class="card" data-open-client="${c.id}"><div class="t"><span>${esc(c.name)}${c.company ? ` · <span class="muted">${esc(c.company)}</span>` : ""}</span><span class="stage-chip">${esc(c.stage)}</span></div>
+        <div class="m"><span class="warn">last contact ${esc(ago(c.last_contact))}</span></div></div>`).join("")}</div>` + html;
+    }
+    const pinned = S.notes.filter((n) => n.pinned);
+    if (pinned.length) html += `<div class="group"><h4>Pinned notes</h4><div class="notes">${pinned.map(noteHTML).join("")}</div></div>`;
+    if (doneToday.length) html += group(`Done today · ${doneToday.length}`, doneToday);
+    if (!overdue.length && !today.length && !soon.length && !pinned.length) {
+      html = `<div class="empty"><b>Nothing scheduled.</b>Type in the box above, like<br><code>send proposal to Sara tomorrow 11am</code></div>` + html;
+    }
+    if (setHTML($("v-today"), html)) autosize($("v-today"));
+  }
+
+  function renderTasks(open) {
+    const scheduled = open.filter((t) => t.due_at && !t.repeat);
+    const anytime = open.filter((t) => !t.due_at);
+    const routines = open.filter((t) => t.repeat);
+    const done = S.tasks.filter((t) => t.done_at);
+    let html = group("Scheduled", scheduled) + group("Anytime", anytime) + group("Routines", routines) + group("Done recently", done);
+    if (!open.length) html = `<div class="empty"><b>No open tasks.</b>Start with <code>todo: …</code> or press Tab in the box to pick Task.</div>` + html;
+    setHTML($("v-tasks"), html);
+  }
+
+  function noteHTML(n) {
+    return `
+      <div class="note ${esc(n.color)}" data-note="${n.id}">
+        ${n.pinned ? '<span class="pinmark">📌</span>' : ""}
+        <textarea data-act="note-body" rows="1">${esc(n.body)}</textarea>
+        <div class="nfoot">
+          <div class="colors">${NOTE_COLORS.map((c) => `<span data-color="${c}" style="background:var(--n-${c})" title="${c}"></span>`).join("")}</div>
+          <div>
+            <span class="age">${ago(n.updated_at)}</span>
+            <button class="nbtn" data-act="note-pin" title="${n.pinned ? "Unpin" : "Pin to Today"}">📌</button>
+            <button class="nbtn" data-act="note-del" title="Delete">🗑</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderNotes() {
+    const q = $("note-search").value.trim().toLowerCase();
+    const list = q ? S.notes.filter((n) => n.body.toLowerCase().includes(q)) : S.notes;
+    const changed = setHTML($("notes"), list.length
+      ? list.map(noteHTML).join("")
+      : `<div class="empty" style="column-span:all"><b>${q ? "No matching notes." : "No notes yet."}</b>${q ? "" : "Anything you type without a time becomes a note."}</div>`);
+    if (changed) autosize($("notes"));
+  }
+
+  function autosize(root) {
+    root.querySelectorAll(".note textarea").forEach((ta) => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; });
+  }
+
+  // --------------------------------------------------------- task actions
+  $("scroll").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const taskEl = b.closest(".task");
+    const noteEl = b.closest(".note");
+    const act = b.dataset.act;
+    if (taskEl) {
+      const id = taskEl.dataset.id;
+      const t = S.tasks.find((x) => String(x.id) === id);
+      if (act === "toggle") {
+        taskEl.classList.add("done");
+        await api("POST", `/api/tasks/${id}/done`, { done: !t.done_at });
+        if (t.repeat) toastMsg("Done for now. It comes back " + (t.repeat_label || "next time"));
+        return refresh(true);
+      }
+      if (act === "delete") {
+        await api("DELETE", `/api/tasks/${id}`);
+        showUndo("Task deleted", () => api("POST", `/api/tasks/${id}/restore`));
+        return refresh(true);
+      }
+      if (act === "title") return editTitle(b, id);
+      if (act === "when") return editWhen(taskEl, t);
+    }
+    if (noteEl) {
+      const id = noteEl.dataset.note;
+      const n = S.notes.find((x) => String(x.id) === id);
+      if (act === "note-pin") { await api("PATCH", `/api/notes/${id}`, { pinned: n.pinned ? 0 : 1 }); return refresh(true); }
+      if (act === "note-del") {
+        await api("DELETE", `/api/notes/${id}`);
+        showUndo("Note deleted", () => api("POST", `/api/notes/${id}/restore`));
+        return refresh(true);
+      }
+    }
+  });
+
+  $("scroll").addEventListener("click", (e) => {
+    const c = e.target.closest("[data-open-client]");
+    if (c && window.M) { switchTab("clients"); M.openClient(Number(c.dataset.openClient)); }
+  });
+
+  // color dots have no data-act; handle separately
+  $("scroll").addEventListener("click", async (e) => {
+    const c = e.target.dataset && e.target.dataset.color;
+    const noteEl = e.target.closest && e.target.closest(".note");
+    if (c && noteEl && !e.target.closest("[data-act]")) {
+      await api("PATCH", `/api/notes/${noteEl.dataset.note}`, { color: c });
+      refresh(true);
+    }
+  });
+
+  function editTitle(el, id) {
+    if (el.isContentEditable) return;
+    const before = el.textContent;
+    el.contentEditable = "true"; el.focus();
+    document.getSelection().selectAllChildren(el);
+    const finish = async (save) => {
+      el.contentEditable = "false";
+      el.removeEventListener("keydown", onKey);
+      const now = el.textContent.trim();
+      if (save && now && now !== before) await api("PATCH", `/api/tasks/${id}`, { title: now });
+      else el.textContent = before;
+      refresh(true);
+    };
+    const onKey = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); el.blur(); }
+      if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    };
+    el.addEventListener("keydown", onKey);
+    el.addEventListener("blur", () => finish(true), { once: true });
+  }
+
+  function editWhen(taskEl, t) {
+    if (taskEl.querySelector(".when-edit")) return;
+    const box = document.createElement("div");
+    box.className = "when-edit";
+    box.innerHTML = `<input placeholder="e.g. tomorrow 5pm, in 2 hours, every monday 9am"><button class="small" data-x="clear" title="Remove time">✕</button>`;
+    const pv = document.createElement("div"); pv.className = "when-edit pv";
+    taskEl.querySelector(".body").append(box, pv);
+    const input = box.querySelector("input"); input.focus();
+    let timer;
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if (!input.value.trim()) { pv.textContent = ""; return; }
+        const r = await api("POST", "/api/when", { text: input.value });
+        pv.textContent = r.when ? `⏰ ${whenLabel(r.when)}${r.repeat_label ? " · ↻ " + r.repeat_label : ""}` : "…can't read that time yet";
+      }, 120);
+    });
+    input.addEventListener("keydown", async (e) => {
+      if (e.key === "Escape") { box.remove(); pv.remove(); }
+      if (e.key === "Enter") {
+        try { await api("PATCH", `/api/tasks/${t.id}`, { when_text: input.value }); refresh(true); }
+        catch (err) { pv.textContent = err.message; }
+      }
+    });
+    box.querySelector('[data-x="clear"]').addEventListener("click", async () => {
+      await api("PATCH", `/api/tasks/${t.id}`, { clear_when: true }); refresh(true);
+    });
+  }
+
+  // ---------------------------------------------------------- note edits
+  const noteTimers = {};
+  $("scroll").addEventListener("input", (e) => {
+    if (e.target.dataset.act !== "note-body") return;
+    const ta = e.target; const id = ta.closest(".note").dataset.note;
+    ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px";
+    clearTimeout(noteTimers[id]);
+    noteTimers[id] = setTimeout(() => api("PATCH", `/api/notes/${id}`, { body: ta.value }).catch(() => {}), 500);
+  });
+  $("scroll").addEventListener("focusout", (e) => {
+    if (e.target.dataset && e.target.dataset.act === "note-body") {
+      const id = e.target.closest(".note").dataset.note;
+      clearTimeout(noteTimers[id]);
+      api("PATCH", `/api/notes/${id}`, { body: e.target.value }).then(() => setTimeout(() => refresh(), 50)).catch(() => {});
+    }
+  });
+  $("note-search").addEventListener("input", renderNotes);
+  $("b-new-note").addEventListener("click", async () => {
+    const n = await api("POST", "/api/notes", { body: "" });
+    await refresh(true);
+    const ta = document.querySelector(`[data-note="${n.id}"] textarea`); if (ta) ta.focus();
+  });
+
+  // -------------------------------------------------------------- capture
+  const cap = $("cap");
+  let pvTimer;
+  function growCap() { cap.style.height = "auto"; cap.style.height = Math.min(cap.scrollHeight, 160) + "px"; }
+  const aiOn = () => S && S.ai && S.ai.enabled && S.ai.available;
+  const PREFIXED = /^\s*(note|n|idea|todo|task|t)\s*:/i;
+  let aiTimer, aiPending = null, aiGuess = null, searchTimer;
+
+  function showGuess(g, isAI) {
+    const p = $("cap-preview");
+    p.classList.remove("hidden", "warn", "ai");
+    if (isAI) p.classList.add("ai");
+    guessKind = g.kind;
+    setKindButtons(g.kind);
+    if (g.kind === "note") p.textContent = "🗒 Saves as a note";
+    else if (g.kind === "task") p.textContent = `☐ Task: ${g.title}`;
+    else if (!g.when) { p.textContent = g.label || "Add a time"; p.classList.add("warn"); }
+    else p.textContent = `⏰ ${whenLabel(g.when)}${g.repeat_label ? " · ↻ " + g.repeat_label : ""}: ${g.title}`;
+  }
+
+  async function preview() {
+    const text = cap.value;
+    clearTimeout(aiTimer);
+    if (!text.trim()) { setKindButtons(null); $("cap-preview").classList.add("hidden"); return; }
+    if (text.trim().startsWith("/")) {
+      setKindButtons(null);
+      const p = $("cap-preview");
+      p.classList.remove("hidden", "warn"); p.classList.add("ai");
+      p.textContent = "Search by meaning. Results show below.";
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => M.search(text.trim().slice(1)), 350);
+      return;
+    }
+    if (/^\s*lead\s*:/i.test(text)) {
+      setKindButtons(null);
+      const p = $("cap-preview");
+      p.classList.remove("hidden", "warn", "ai");
+      p.textContent = "🎯 Adds a lead to Clients (name, need, source, budget)";
+      return;
+    }
+    if (text.trim().startsWith("?")) {
+      setKindButtons(null);
+      const p = $("cap-preview");
+      p.classList.remove("hidden", "warn"); p.classList.add("ai");
+      p.textContent = aiOn() ? "Ask Margin. Press Enter." : "Ask needs the local AI (Settings).";
+      return;
+    }
+    const trimmed = text.trim();
+    if (aiGuess && aiGuess.text === trimmed && (!kind || kind === aiGuess.g.kind)) return showGuess(aiGuess.g, true);
+    const g = await api("POST", "/api/capture/preview", { text, force: kind });
+    if (cap.value !== text) return;
+    showGuess(g, false);
+    if (aiOn() && !kind && !PREFIXED.test(trimmed) && !trimmed.includes("\n") && trimmed.length >= 4) {
+      aiTimer = setTimeout(() => runAI(trimmed), 650);
+    }
+  }
+
+  function runAI(text) {
+    if (aiPending && aiPending.text === text) return aiPending.promise;
+    const p = $("cap-preview");
+    if (!p.querySelector(".thinking")) p.insertAdjacentHTML("beforeend", ' <span class="thinking"><span class="spin"></span>AI reading…</span>');
+    const promise = api("POST", "/api/capture/ai", { text })
+      .then((g) => {
+        if (g) aiGuess = { text, g };
+        if (cap.value.trim() === text && !kind) { if (g) showGuess(g, true); else preview(); }
+        return g;
+      })
+      .catch(() => null)
+      .finally(() => { if (aiPending && aiPending.text === text) aiPending = null; const t = p.querySelector(".thinking"); if (t) t.remove(); });
+    aiPending = { text, promise };
+    return promise;
+  }
+
+  function setKindButtons(k) {
+    document.querySelectorAll("#kinds button").forEach((b) => b.classList.toggle("on", b.dataset.kind === k));
+  }
+  cap.addEventListener("input", () => { growCap(); clearTimeout(pvTimer); pvTimer = setTimeout(preview, 100); });
+  cap.addEventListener("keydown", async (e) => {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const order = ["note", "task", "reminder"];
+      kind = order[(order.indexOf(kind || guessKind) + (e.shiftKey ? 2 : 1)) % 3];
+      preview();
+    } else if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      await save();
+    } else if (e.key === "Escape") {
+      if (cap.value) { cap.value = ""; kind = null; growCap(); preview(); }
+      else collapse();
+    }
+  });
+  $("kinds").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    kind = b.dataset.kind; preview(); cap.focus();
+  });
+
+  async function save() {
+    const text = cap.value.trim(); if (!text) return;
+    if (text.startsWith("?")) return doAsk(text);
+    if (text.startsWith("/")) return M.search(text.slice(1));
+    const forced = kind;
+    // If the AI is still reading this exact text, give it a moment (max 4 s).
+    if (aiPending && aiPending.text === text) {
+      await Promise.race([aiPending.promise, new Promise((r) => setTimeout(r, 4000))]);
+    }
+    cap.value = ""; kind = null; growCap();  // clear at once so fast typing isn't lost
+    try {
+      const r = await api("POST", "/api/capture", { text, force: forced });
+      aiGuess = null;
+      preview();
+      const label = { note: "Note saved", task: "Task added", reminder: "Reminder set", lead: "Lead added to Clients" }[r.kind];
+      toastMsg((r.ai ? "✨ " : "") + label + (r.kind === "reminder" ? " · " + whenLabel(r.item.remind_at) : ""));
+      if (r.kind === "note" && tab === "today") switchTab("notes");
+      if (r.kind !== "note" && tab === "notes") switchTab("today");
+      if (r.kind === "lead") switchTab("clients");
+      refresh(true);
+    } catch (err) {
+      if (!cap.value) { cap.value = text; kind = forced; growCap(); }
+      const p = $("cap-preview"); p.textContent = err.message; p.classList.remove("hidden"); p.classList.add("warn");
+    }
+  }
+
+  // ------------------------------------------------------------------ ask
+  let lastAnswer = null;
+  async function doAsk(text) {
+    const q = text.replace(/^\s*\?+/, "").trim();
+    if (!q) return;
+    cap.value = ""; growCap(); preview();
+    $("answer").classList.remove("hidden", "searching");
+    $("answer-q").textContent = "You asked: " + q;
+    const a = $("answer-a");
+    a.classList.add("loading");
+    a.innerHTML = '<span class="spin"></span>Thinking on your GPU…';
+    $("answer-meta").textContent = "";
+    try {
+      const r = await api("POST", "/api/ask", { q });
+      lastAnswer = r;
+      a.classList.remove("loading");
+      a.textContent = r.answer;
+      $("answer-meta").textContent = r.ms ? `${(r.ms / 1000).toFixed(1)} s on your GPU` : "";
+    } catch (err) {
+      a.classList.remove("loading");
+      a.textContent = err.message;
+    }
+  }
+  $("b-answer-close").addEventListener("click", () => $("answer").classList.add("hidden"));
+  $("b-answer-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("answer-a").textContent); toastMsg("Copied"); } catch { toastMsg("Couldn't copy"); }
+  });
+  $("b-answer-note").addEventListener("click", async () => {
+    if (!lastAnswer) return;
+    await api("POST", "/api/notes", { body: `Q: ${lastAnswer.question}\n\n${lastAnswer.answer}`, color: "purple" });
+    toastMsg("Saved as a note"); refresh(true);
+  });
+
+  // ----------------------------------------------------------------- tabs
+  function switchTab(name) {
+    tab = name;
+    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+    document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "v-" + name));
+    autosize($("v-" + name));
+    if (name === "day") loadDay();
+    const mod = window.M && M.tabs[name];
+    if (mod) mod.show();
+  }
+  $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) switchTab(b.dataset.tab); });
+
+  // ------------------------------------------------------------ pad modes
+  // The window itself belongs to the Tauri shell; in a plain browser (dev) these are no-ops.
+  const TAURI = window.__TAURI__ && window.__TAURI__.core;
+  async function setMode(mode) {
+    try {
+      if (TAURI) await TAURI.invoke("set_mode", { mode });  // in a plain browser only the layout changes
+      document.body.dataset.mode = mode;
+    } catch (e) { /* browser preview */ }
+  }
+  async function focusPad(capture) {
+    if (TAURI) { try { await TAURI.invoke("focus_pad", { capture }); return; } catch (e) { /* fall through */ } }
+    await setMode("peek");
+    if (capture) focusCapture();
+  }
+  function collapse() {
+    if (document.body.dataset.mode === "peek") setMode("strip");
+  }
+  $("b-collapse").addEventListener("click", () => setMode("strip"));
+  $("b-pin").addEventListener("click", () => setMode(document.body.dataset.mode === "docked" ? "peek" : "docked"));
+  $("s-open").addEventListener("click", () => { hoverOpened = false; setMode("peek"); });
+  $("s-capture").addEventListener("click", (e) => { e.stopPropagation(); hoverOpened = false; setMode("peek").then(() => focusCapture()); });
+  $("strip").addEventListener("click", () => { hoverOpened = false; setMode("peek"); });
+
+  let hoverTimer;
+  $("strip").addEventListener("mouseenter", () => {
+    hoverTimer = setTimeout(() => { hoverOpened = true; setMode("peek"); }, 650);
+  });
+  $("strip").addEventListener("mouseleave", () => clearTimeout(hoverTimer));
+  document.addEventListener("mouseleave", () => {
+    if (!hoverOpened || document.body.dataset.mode !== "peek") return;
+    leaveTimer = setTimeout(() => {
+      const busy = cap.value.trim() || document.activeElement !== document.body || !$("settings").classList.contains("hidden");
+      if (!busy) { hoverOpened = false; setMode("strip"); }
+    }, 900);
+  });
+  document.addEventListener("mouseenter", () => clearTimeout(leaveTimer));
+  window.addEventListener("blur", () => {
+    setTimeout(() => {
+      if (document.body.dataset.mode === "peek" && !cap.value.trim() && $("settings").classList.contains("hidden")) setMode("strip");
+    }, 200);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && document.activeElement !== cap) {
+      if (!$("settings").classList.contains("hidden")) $("settings").classList.add("hidden");
+      else collapse();
+    }
+  });
+
+  function focusCapture() {
+    hoverOpened = false;
+    setTimeout(() => { cap.focus(); cap.select(); }, 60);
+  }
+
+  // ------------------------------------------------------------- timeline
+  let dayOffset = 0;
+  let explained = null, explainBusy = false;
+  function explainHTML(d) {
+    if (!d.blocks.length) return "";
+    if (explainBusy) return `<div class="explain"><span class="spin"></span>Reading your day on the GPU… (about half a minute)</div>`;
+    if (!explained) {
+      return aiOn() ? `<div class="ai-row"><button class="small primary" data-day="explain">✨ Explain my day</button><span class="muted tiny">Turns this list into the tasks you worked on.</span></div>` : "";
+    }
+    const r = explained.result;
+    const cats = (r.by_category || []).map(([c, m]) => `<span class="chip ${c.replace(/ /g, "-")}">${esc(c)} ${dur(m * 60)}</span>`).join("");
+    const sess = r.sessions.slice().reverse().map((x) => `
+      <div class="sess"><span class="tm">${esc(x.start)}–${esc(x.end)}</span><span class="lb">${esc(x.label)}</span><span class="mn">${dur(x.minutes * 60)}</span>
+      <span></span><span><span class="chip ${x.category.replace(/ /g, "-")}">${esc(x.category)}</span></span><span></span></div>`).join("");
+    const stand = r.standup.length ? `<div class="group" style="margin:10px 0 0"><h4>Standup / client update <button class="small ghost" data-day="copy-standup" style="float:right">Copy</button></h4><ul class="standup">${r.standup.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+    return `<div class="explain">
+      <div class="group" style="margin:0"><h4>✨ What you worked on ${explained.stale ? '<button class="small ghost" data-day="explain" style="float:right">Update</button>' : ""}</h4></div>
+      <p class="sum">${esc(r.summary)}</p>
+      <div class="cats">${cats}</div>
+      ${sess}
+      ${stand}
+    </div>`;
+  }
+  let dayBusy = false;
+  function isoDay(offset) {
+    const d = new Date(); d.setDate(d.getDate() + offset);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+  async function loadDay() {
+    if (dayBusy) return;
+    dayBusy = true;
+    try {
+      const day = isoDay(dayOffset);
+      const [d, ex] = await Promise.all([
+        api("GET", "/api/activity?day=" + day),
+        api("GET", "/api/activity/explain?day=" + day).catch(() => null),
+      ]);
+      if (!explainBusy) explained = ex;
+      renderDay(d);
+    }
+    catch (e) { setHTML($("v-day"), `<div class="empty"><b>Timeline unavailable.</b>${esc(e.message)}</div>`); }
+    finally { dayBusy = false; }
+  }
+  function renderDay(d) {
+    const a = S.activity;
+    const now = Date.now() / 1000;
+    const dateLabel = dayOffset === 0 ? "Today" : dayOffset === -1 ? "Yesterday"
+      : new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
+    const state = !a.enabled ? ["off", "Recording is off"] : a.paused_until ? ["paused", `Paused until ${clock(new Date(a.paused_until * 1000))}`] : ["", "Recording"];
+    const controls = !a.enabled
+      ? `<button class="small" data-day="enable">Turn on</button>`
+      : a.paused_until
+        ? `<button class="small" data-day="resume">Resume</button>`
+        : `<button class="small ghost" data-day="pause" data-min="30">Pause 30m</button><button class="small ghost" data-day="forget">Forget last 15m</button>`;
+    let html = `
+      <div class="day-nav">
+        <button data-day="prev" title="Previous day">‹</button>
+        <span class="d">${esc(dateLabel)}</span>
+        <button data-day="next" title="Next day" ${dayOffset >= 0 ? "disabled" : ""}>›</button>
+      </div>
+      <div class="track-row"><span class="live ${state[0]}"></span>${esc(state[1])}<span class="sp"></span>${controls}</div>
+      <div class="stats">
+        <div class="stat"><div class="v">${dur(d.active_secs)}</div><div class="k">active</div></div>
+        <div class="stat"><div class="v">${d.first ? clock(new Date(d.first * 1000)) : "–"}</div><div class="k">started</div></div>
+        <div class="stat"><div class="v">${dur(d.away_secs)}</div><div class="k">away</div></div>
+      </div>`;
+    if (d.apps.length) {
+      const max = d.apps[0].secs || 1;
+      html += `<div class="group"><h4>Where your time went</h4><div class="apps">${d.apps.map((x) => `
+        <div class="app-row"><span>${esc(x.app)}</span><span class="t">${dur(x.secs)}</span><div class="bar"><i style="width:${Math.max(2, (x.secs / max) * 100).toFixed(1)}%"></i></div></div>`).join("")}</div></div>`;
+    }
+    html += explainHTML(d);
+    const blocks = d.blocks.slice().reverse();
+    if (blocks.length) {
+      html += `<div class="group"><h4>What you did${d.is_today ? " (latest first)" : ""}</h4><div class="tl">${blocks.map((b, i) => {
+        const live = d.is_today && i === 0 && b.kind === "active" && now - b.end < 30;
+        const name = b.kind === "off" ? "PC off or asleep" : b.kind === "away" ? (b.titles[0] === "Locked" ? "Locked" : "Away") : b.app;
+        const titles = b.kind === "active" ? b.titles.filter((t) => t && t !== b.app).map((t) => `<div class="ti" title="${esc(t)}">${esc(t)}</div>`).join("") : "";
+        const also = b.also.length ? `<div class="also">+ quick looks at ${esc(b.also.join(", "))}</div>` : "";
+        return `<div class="blk ${b.kind} ${live ? "now" : ""}">
+          <div class="h"><span class="a">${esc(name)}</span><span class="r">${clock(new Date(b.start * 1000))} – ${live ? "now" : clock(new Date(b.end * 1000))} · ${dur(b.secs)}</span></div>
+          ${titles}${also}</div>`;
+      }).join("")}</div></div>`;
+    } else {
+      html += `<div class="empty"><b>${dayOffset === 0 ? "Nothing recorded yet today." : "Nothing recorded this day."}</b>${dayOffset === 0 ? "Keep working. Your day fills in here as you go." : ""}</div>`;
+    }
+    setHTML($("v-day"), html);
+  }
+  $("v-day").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-day]"); if (!b) return;
+    const act = b.dataset.day;
+    if (act === "prev") { dayOffset -= 1; explained = null; return loadDay(); }
+    if (act === "next") { dayOffset = Math.min(0, dayOffset + 1); explained = null; return loadDay(); }
+    if (act === "copy-standup") {
+      const text = explained.result.standup.map((x) => "- " + x).join("\n");
+      try { await navigator.clipboard.writeText(text); toastMsg("Standup copied"); } catch { toastMsg("Couldn't copy"); }
+      return;
+    }
+    if (act === "explain") {
+      explainBusy = true; loadDay();
+      try { explained = await api("POST", "/api/activity/explain", { day: isoDay(dayOffset) }); }
+      catch (err) { toastMsg(err.message); }
+      explainBusy = false;
+      return loadDay();
+    }
+    if (act === "pause") await api("POST", "/api/activity/pause", { minutes: Number(b.dataset.min) });
+    if (act === "resume") await api("POST", "/api/activity/pause", { minutes: 0 });
+    if (act === "enable") await api("POST", "/api/settings", { tracking_enabled: true });
+    if (act === "forget") {
+      if (!confirm("Delete the last 15 minutes of your activity timeline? This can't be undone.")) return;
+      await api("POST", "/api/activity/forget", { minutes: 15 });
+      toastMsg("Forgot the last 15 minutes");
+    }
+    refresh();
+  });
+
+  // ------------------------------------------------------------- settings
+  async function loadProfile() {
+    const p = await api("GET", "/api/profile");
+    for (const k of ["name", "email", "address", "currency", "payment", "about"]) $("pf-" + k).value = p[k] || "";
+  }
+  $("b-profile").addEventListener("click", async () => {
+    const body = {};
+    for (const k of ["name", "email", "address", "currency", "payment", "about"]) body[k] = $("pf-" + k).value;
+    await api("POST", "/api/profile", body); toastMsg("Business details saved");
+  });
+  function renderSettings() {
+    const st = S.settings;
+    $("st-topic").textContent = st.ntfy_topic;
+    $("st-phone").checked = st.phone_enabled;
+    $("st-hide").checked = st.phone_hide_text;
+    $("st-track").checked = st.tracking_enabled;
+    $("st-ai").checked = st.ai_enabled;
+    if (document.activeElement !== $("st-ai-model")) $("st-ai-model").value = st.ai_model || "";
+    const ai = S.ai;
+    $("st-ai-status").textContent = !st.ai_enabled ? "Off" : ai.available
+      ? `Ready · ${ai.model}${ai.loaded ? ` · loaded on GPU (${(ai.loaded.vram_mb / 1024).toFixed(1)} GB VRAM)` : " · not in GPU memory right now"}${ai.last_ms ? ` · last answer ${(ai.last_ms / 1000).toFixed(1)} s` : ""}`
+      : `Not ready: ${ai.reason || "unknown"}. Run scripts\\install-ai.ps1`;
+    if (document.activeElement !== $("st-backup-dir")) $("st-backup-dir").value = st.backup_dir;
+    $("st-backup-last").textContent = S.backup.last_day ? `Last backup: ${S.backup.last_day} → ${S.backup.last_path}` : "No backup yet.";
+    $("st-hotkey").textContent = S.hotkey.replace(/\b\w/g, (c) => c.toUpperCase());
+    $("st-data").textContent = S.data_dir;
+    const ps = S.phone_status;
+    $("st-phone-status").textContent = !st.phone_enabled ? "Off" : ps.ok === true ? `Connected · ${ps.scheduled} scheduled` : ps.ok === false ? "Offline, will retry" : "";
+  }
+  $("b-settings").addEventListener("click", () => { $("settings").classList.remove("hidden"); renderSettings(); loadProfile().catch(() => {}); });
+  $("b-settings-close").addEventListener("click", () => $("settings").classList.add("hidden"));
+  $("st-phone").addEventListener("change", (e) => api("POST", "/api/settings", { phone_enabled: e.target.checked }).then(() => refresh()));
+  $("st-hide").addEventListener("change", (e) => api("POST", "/api/settings", { phone_hide_text: e.target.checked }).then(() => refresh()));
+  $("st-track").addEventListener("change", (e) => api("POST", "/api/settings", { tracking_enabled: e.target.checked }).then(() => refresh()));
+  $("st-ai").addEventListener("change", (e) => api("POST", "/api/settings", { ai_enabled: e.target.checked }).then(() => refresh()));
+  $("b-ai-model").addEventListener("click", async () => { await api("POST", "/api/settings", { ai_model: $("st-ai-model").value.trim() }); toastMsg("Model saved"); refresh(); });
+  $("b-ai-unload").addEventListener("click", async () => {
+    try { await api("POST", "/api/ai/unload"); toastMsg("GPU memory freed"); } catch (e) { toastMsg(e.message); }
+    refresh();
+  });
+  $("b-copy-topic").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(S.settings.ntfy_topic); toastMsg("Topic copied"); }
+    catch { document.getSelection().selectAllChildren($("st-topic")); toastMsg("Press Ctrl+C to copy"); }
+  });
+  $("b-test").addEventListener("click", async () => {
+    $("st-phone-status").textContent = "Sending…";
+    try { await api("POST", "/api/phone/test"); $("st-phone-status").textContent = "Sent. Check your phone."; }
+    catch (e) { $("st-phone-status").textContent = e.message; }
+  });
+  $("b-new-topic").addEventListener("click", async () => {
+    await api("POST", "/api/settings", { new_topic: true });
+    await refresh(); toastMsg("New topic made. Subscribe to it in the ntfy app.");
+  });
+  $("b-backup-save").addEventListener("click", async () => {
+    await api("POST", "/api/settings", { backup_dir: $("st-backup-dir").value }); toastMsg("Backup folder saved"); refresh();
+  });
+  $("b-backup").addEventListener("click", async () => {
+    try { const r = await api("POST", "/api/backup/now"); toastMsg("Backed up to " + r.path); refresh(); }
+    catch (e) { toastMsg("Backup failed: " + e.message); }
+  });
+  $("b-import").addEventListener("click", async () => {
+    try {
+      const r = await api("POST", "/api/import/text", { text: $("st-import").value });
+      $("st-import").value = ""; $("st-import-msg").textContent = `Imported ${r.imported} notes`; refresh(true);
+    } catch (e) { $("st-import-msg").textContent = e.message; }
+  });
+  $("b-data").addEventListener("click", () => (TAURI ? TAURI.invoke("open_data") : api("POST", "/api/open_data")));
+
+  // --------------------------------------------------------------- footer
+  function renderFooter() {
+    const ai = S.ai;
+    $("f-ai").className = "dot " + (!ai.enabled ? "" : ai.available ? "ok" : "err");
+    $("f-ai").title = ai.available ? `Local AI ready (${ai.model})` : `Local AI: ${ai.reason || "off"}`;
+    $("f-ai-text").textContent = !ai.enabled ? "AI off ·" : ai.available ? (ai.busy && ai.busy.length ? "AI working… ·" : "AI ·") : "AI not ready ·";
+    const st = S.settings; const ps = S.phone_status;
+    const dot = $("f-phone");
+    dot.className = "dot " + (!st.phone_enabled ? "" : ps.ok === true ? "ok" : ps.ok === false ? "err" : "");
+    const phone = !st.phone_enabled ? "Phone push off" : ps.ok === false ? "Phone offline, retrying" : `Phone: ${ps.scheduled} scheduled`;
+    $("f-text").textContent = `${phone} · ${S.hotkey.replace(/\b\w/g, (c) => c.toUpperCase())} to capture`;
+  }
+
+  // ------------------------------------------------------- snack + undo
+  let snackTimer;
+  function toastMsg(text) {
+    undo = null; $("snack-undo").classList.add("hidden");
+    $("snack-text").textContent = text; $("snack").classList.remove("hidden");
+    clearTimeout(snackTimer); snackTimer = setTimeout(() => $("snack").classList.add("hidden"), 2600);
+  }
+  function showUndo(text, fn) {
+    undo = fn; $("snack-undo").classList.remove("hidden");
+    $("snack-text").textContent = text; $("snack").classList.remove("hidden");
+    clearTimeout(snackTimer); snackTimer = setTimeout(() => { $("snack").classList.add("hidden"); undo = null; }, 6000);
+  }
+  $("snack-undo").addEventListener("click", async () => {
+    if (undo) { await undo(); undo = null; $("snack").classList.add("hidden"); refresh(true); }
+  });
+
+  // ------------------------------------------------------------ exports
+  window.M = Object.assign(window.M || { tabs: {} }, {
+    api, esc, dur, clock, whenLabel, ago, setHTML, toastMsg, showUndo, refresh, switchTab, aiOn,
+    state: () => S, pad2,
+  });
+  window.margin = {
+    refresh,
+    focusCapture,
+    onMode(mode) {
+      document.body.dataset.mode = mode;
+      if (mode === "peek" || mode === "docked") api("POST", "/api/ai/warm").catch(() => {});  // load the model while you type
+    },
+  };
+
+  // Live events from the core: reminders going off, toast clicks, etc.
+  function listen() {
+    const es = new EventSource("/api/events?t=" + encodeURIComponent(window.MARGIN_TOKEN));
+    es.onmessage = (m) => {
+      let ev; try { ev = JSON.parse(m.data); } catch { return; }
+      if (ev.type === "refresh") refresh(true);
+      else if (ev.type === "open") focusPad(false).then(() => refresh(true));
+      else if (ev.type === "capture") focusPad(true);
+      else if (ev.type === "mode") { if (!(ev.mode === "peek" && document.body.dataset.mode === "docked")) setMode(ev.mode); }
+      else if (ev.type === "toggle") setMode(document.body.dataset.mode === "hidden" ? "strip" : "hidden");
+    };
+  }
+  listen();
+
+  refresh(true);
+  setInterval(() => refresh(), 5000);
+  setInterval(renderClock, 15000);
+})();

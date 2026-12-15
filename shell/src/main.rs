@@ -1,0 +1,409 @@
+//! Margin's window shell (Tauri).
+//!
+//! It owns everything about the window: docking on the screen edge, tray icon, global shortcut,
+//! single instance. It starts the Python core (`python -m margin --headless`), which serves the pad
+//! page and does the real work (notes, reminders, timeline, local AI, phone push), and stops it on quit.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod dock;
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const HOTKEYS: [&str; 4] = ["ctrl+alt+space", "ctrl+alt+m", "ctrl+shift+space", "alt+`"];
+
+struct Shell {
+    root: PathBuf,
+    port: u16,
+    token: String,
+    hotkey_label: Mutex<String>,
+    core: Mutex<Option<Child>>,
+    dock: Mutex<Option<dock::Dock>>,
+    quitting: Mutex<bool>,
+}
+
+// ------------------------------------------------------------------ helpers
+fn root_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("MARGIN_ROOT") {
+        return PathBuf::from(p);
+    }
+    // shell/ lives inside the project folder
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+}
+
+fn config(root: &PathBuf) -> serde_json::Value {
+    std::fs::read_to_string(root.join("data").join("config.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(serde_json::json!({}))
+}
+
+fn new_token() -> String {
+    let mut buf = [0u8; 24];
+    getrandom::getrandom(&mut buf).expect("random");
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn pad(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("pad")
+}
+
+fn mode_file(root: &PathBuf) -> PathBuf {
+    root.join("data").join("pad_mode.txt")
+}
+
+/// Accepts "ctrl+alt+space", "ctrl+alt+m", "alt+`" …
+fn parse_hotkey(spec: &str) -> Option<Shortcut> {
+    let parts: Vec<String> = spec
+        .split('+')
+        .map(|p| {
+            let p = p.trim().to_lowercase();
+            match p.as_str() {
+                "ctrl" | "control" => "Control".to_string(),
+                "alt" => "Alt".to_string(),
+                "shift" => "Shift".to_string(),
+                "win" | "super" => "Super".to_string(),
+                "space" => "Space".to_string(),
+                "`" => "Backquote".to_string(),
+                s if s.len() == 1 && s.chars().all(|c| c.is_ascii_alphabetic()) => format!("Key{}", s.to_uppercase()),
+                s if s.len() == 1 && s.chars().all(|c| c.is_ascii_digit()) => format!("Digit{s}"),
+                s => s.to_string(),
+            }
+        })
+        .collect();
+    parts.join("+").parse::<Shortcut>().ok()
+}
+
+fn label(spec: &str) -> String {
+    spec.split('+')
+        .map(|p| if p == "`" { p.to_string() } else { let mut c = p.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+// --------------------------------------------------------------- the core
+fn start_core(app: &AppHandle) {
+    let s = app.state::<Shell>();
+    let py = s.root.join(".venv").join("Scripts").join("pythonw.exe");
+    let child = Command::new(&py)
+        .args(["-m", "margin", "--headless", "--port", &s.port.to_string()])
+        .current_dir(&s.root)
+        .env("MARGIN_TOKEN", &s.token)
+        .env("MARGIN_PARENT_PID", std::process::id().to_string())
+        .env("MARGIN_HOTKEY", s.hotkey_label.lock().unwrap().clone())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    match child {
+        Ok(c) => *s.core.lock().unwrap() = Some(c),
+        Err(e) => eprintln!("could not start the Python core ({}): {e}", py.display()),
+    }
+}
+
+fn core_ready(port: u16) -> bool {
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+}
+
+/// Ask the core to shut down cleanly (it closes the open timeline entry), then make sure it's gone.
+fn stop_core(app: &AppHandle) {
+    let s = app.state::<Shell>();
+    let addr: SocketAddr = ([127, 0, 0, 1], s.port).into();
+    if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+        let req = format!(
+            "POST /api/quit HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Margin-Token: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            s.port, s.token
+        );
+        let _ = stream.write_all(req.as_bytes());
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut sink = Vec::new();
+        let _ = stream.read_to_end(&mut sink);
+    }
+    let child = s.core.lock().unwrap().take();
+    if let Some(mut child) = child {
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = child.kill();
+    }
+}
+
+/// Restart the core if it crashes; load the pad page once it answers.
+fn watch_core(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut loaded = false;
+        let mut restarts = 0;
+        loop {
+            let s = app.state::<Shell>();
+            if *s.quitting.lock().unwrap() {
+                return;
+            }
+            if !loaded && core_ready(s.port) {
+                if let Some(w) = pad(&app) {
+                    let url = format!("http://127.0.0.1:{}/", s.port);
+                    if let Ok(u) = tauri::Url::parse(&url) {
+                        let _ = w.navigate(u);
+                        loaded = true;
+                    }
+                }
+            }
+            let exited = match s.core.lock().unwrap().as_mut() {
+                Some(c) => matches!(c.try_wait(), Ok(Some(_))),
+                None => true,
+            };
+            if exited && restarts < 20 {
+                restarts += 1;
+                std::thread::sleep(Duration::from_secs(2));
+                if *s.quitting.lock().unwrap() {
+                    return;
+                }
+                start_core(&app);
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+// ------------------------------------------------------------- the window
+fn apply_mode(app: &AppHandle, mode: &str) -> Result<String, String> {
+    let s = app.state::<Shell>();
+    {
+        let mut d = s.dock.lock().unwrap();
+        let d = d.as_mut().ok_or("pad not ready")?;
+        d.set_mode(mode)?;
+    }
+    if mode == "strip" || mode == "docked" {
+        let _ = std::fs::write(mode_file(&s.root), mode);
+    }
+    if let Some(w) = pad(app) {
+        let _ = w.eval(&format!("window.margin && margin.onMode({mode:?})"));
+    }
+    Ok(mode.to_string())
+}
+
+fn current_mode(app: &AppHandle) -> String {
+    app.state::<Shell>().dock.lock().unwrap().as_ref().map(|d| d.mode.clone()).unwrap_or_else(|| "strip".into())
+}
+
+fn open_pad(app: &AppHandle, capture: bool) {
+    let m = current_mode(app);
+    if m == "strip" || m == "hidden" {
+        let _ = apply_mode(app, "peek");
+    }
+    if let Some(w) = pad(app) {
+        let _ = w.show();
+        let _ = w.set_focus();
+        if capture {
+            let _ = w.eval("window.margin && margin.focusCapture()");
+        }
+    }
+}
+
+fn quit(app: &AppHandle) {
+    {
+        let s = app.state::<Shell>();
+        *s.quitting.lock().unwrap() = true;
+        let mut dock = s.dock.lock().unwrap();
+        if let Some(d) = dock.as_mut() {
+            d.unregister();
+        }
+    }
+    stop_core(app);
+    app.exit(0);
+}
+
+// --------------------------------------------------------------- commands
+#[tauri::command]
+fn set_mode(app: AppHandle, mode: String) -> Result<String, String> {
+    apply_mode(&app, &mode)
+}
+
+#[tauri::command]
+fn get_mode(app: AppHandle) -> String {
+    current_mode(&app)
+}
+
+#[tauri::command]
+fn focus_pad(app: AppHandle, capture: bool) {
+    open_pad(&app, capture);
+}
+
+#[tauri::command]
+fn open_data(app: AppHandle) {
+    let dir = app.state::<Shell>().root.join("data");
+    let _ = Command::new("explorer").arg(dir).spawn();
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    quit(&app);
+}
+
+// ------------------------------------------------------------------- main
+fn main() {
+    let root = root_dir();
+    let cfg = config(&root);
+    let port = cfg.get("port").and_then(|v| v.as_u64()).unwrap_or(47821) as u16;
+    let strip = cfg.get("strip_width").and_then(|v| v.as_i64()).unwrap_or(56) as i32;
+    let open = cfg.get("open_width").and_then(|v| v.as_i64()).unwrap_or(380) as i32;
+    let right = cfg.get("side").and_then(|v| v.as_str()).unwrap_or("right") != "left";
+    let first_hotkey = cfg.get("hotkey").and_then(|v| v.as_str()).unwrap_or("ctrl+alt+space").to_string();
+
+    let shell = Shell {
+        root: root.clone(),
+        port,
+        token: new_token(),
+        hotkey_label: Mutex::new(String::new()),
+        core: Mutex::new(None),
+        dock: Mutex::new(None),
+        quitting: Mutex::new(false),
+    };
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_pad(app, false)))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        open_pad(app, true);
+                    }
+                })
+                .build(),
+        )
+        .manage(shell)
+        .invoke_handler(tauri::generate_handler![set_mode, get_mode, focus_pad, open_data, quit_app])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+
+            // 1. Global shortcut: first one that's free.
+            let mut choices = vec![first_hotkey.clone()];
+            choices.extend(HOTKEYS.iter().map(|s| s.to_string()).filter(|s| *s != first_hotkey));
+            let mut primary: Option<String> = None;
+            for spec in choices {
+                if let Some(sc) = parse_hotkey(&spec) {
+                    if app.global_shortcut().register(sc).is_ok() {
+                        *app.state::<Shell>().hotkey_label.lock().unwrap() = label(&spec);
+                        primary = Some(spec);
+                        break;
+                    }
+                }
+            }
+            // Ctrl+Alt+M always works too (the shortcut Margin started with).
+            if primary.as_deref() != Some("ctrl+alt+m") {
+                if let Some(sc) = parse_hotkey("ctrl+alt+m") {
+                    let _ = app.global_shortcut().register(sc);
+                }
+            }
+
+            // 2. The pad window, docked to the screen edge.
+            let window = WebviewWindowBuilder::new(app, "pad", WebviewUrl::App("index.html".into()))
+                .title("Margin Pad")
+                .decorations(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .shadow(false)
+                .inner_size(strip as f64, 800.0)
+                .min_inner_size(strip as f64, 200.0)
+                .focused(false)
+                .build()?;
+            let hwnd = window.hwnd()?.0 as isize;
+            let d = dock::Dock::new(hwnd, right, strip, open);
+            d.tool_window();
+            *app.state::<Shell>().dock.lock().unwrap() = Some(d);
+            let saved = std::fs::read_to_string(mode_file(&root)).unwrap_or_default();
+            let _ = apply_mode(&handle, if saved.trim() == "docked" { "docked" } else { "strip" });
+
+            // Alt+F4 must not kill the pad; quit from the tray.
+            let h2 = handle.clone();
+            window.on_window_event(move |e| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                    if !*h2.state::<Shell>().quitting.lock().unwrap() {
+                        api.prevent_close();
+                    }
+                }
+            });
+
+            // 3. Fullscreen apps / resolution changes.
+            let h3 = handle.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(1500));
+                let s = h3.state::<Shell>();
+                if *s.quitting.lock().unwrap() {
+                    return;
+                }
+                let redone = s.dock.lock().unwrap().as_mut().map(|d| d.tick()).unwrap_or(false);
+                if redone {
+                    let m = current_mode(&h3);
+                    if let Some(w) = pad(&h3) {
+                        let _ = w.eval(&format!("window.margin && margin.onMode({m:?})"));
+                    }
+                }
+            });
+
+            // 4. Tray icon.
+            let hk = app.state::<Shell>().hotkey_label.lock().unwrap().clone();
+            let open_i = MenuItem::with_id(app, "open", "Open pad", true, None::<&str>)?;
+            let cap_i = MenuItem::with_id(app, "capture", format!("Quick capture  ({hk})"), true, None::<&str>)?;
+            let toggle_i = MenuItem::with_id(app, "toggle", "Hide / show pad", true, None::<&str>)?;
+            let data_i = MenuItem::with_id(app, "data", "Open data folder", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Quit Margin", true, None::<&str>)?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open_i, &cap_i, &toggle_i, &sep1, &data_i, &sep2, &quit_i])?;
+            TrayIconBuilder::with_id("margin")
+                .icon(Image::from_bytes(include_bytes!("../icons/32x32.png"))?)
+                .tooltip("Margin")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => open_pad(app, false),
+                    "capture" => open_pad(app, true),
+                    "toggle" => {
+                        let next = if current_mode(app) == "hidden" { "strip" } else { "hidden" };
+                        let _ = apply_mode(app, next);
+                    }
+                    "data" => open_data(app.clone()),
+                    "quit" => quit(app),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        open_pad(tray.app_handle(), false);
+                    }
+                })
+                .build(app)?;
+
+            // 5. The Python core.
+            start_core(&handle);
+            watch_core(handle);
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Margin");
+
+    app.run(|app, event| {
+        if let RunEvent::ExitRequested { api, code, .. } = event {
+            // Closing the last window must not quit; only the tray's Quit does (code is set then).
+            if code.is_none() && !*app.state::<Shell>().quitting.lock().unwrap() {
+                api.prevent_exit();
+            }
+        }
+    });
+}

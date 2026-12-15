@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Margin</title>
+<link rel="stylesheet" href="/style.css">
+<script>window.MARGIN_TOKEN = "__MARGIN_TOKEN__";</script>
+</head>
+<body data-mode="strip">
+
+<!-- ============ STRIP (thin bar) ============ -->
+<aside id="strip" aria-label="Margin strip">
+  <button class="s-logo" id="s-open" title="Open pad">M</button>
+  <button class="s-btn" id="s-capture" title="Quick capture">＋</button>
+  <div class="s-badge alert hidden" id="s-alerts" title="Reminders ringing"></div>
+  <div class="s-stat" id="s-today" title="Due today"><span class="n">0</span><span class="l">today</span></div>
+  <div class="s-stat" id="s-active" title="Active time today"><span class="n">0m</span><span class="l">active</span></div>
+  <div class="s-next" id="s-next" title="Next reminder"></div>
+  <div class="s-spacer"></div>
+  <div class="s-clock" id="s-clock"></div>
+</aside>
+
+<!-- ============ PAD (open) ============ -->
+<main id="pad">
+  <header class="top">
+    <div class="when">
+      <div class="day" id="h-day"></div>
+      <div class="time" id="h-time"></div>
+    </div>
+    <div class="top-actions">
+      <button class="icon" id="b-settings" title="Settings">⚙</button>
+      <button class="icon" id="b-pin" title="Keep open (pin)">📌</button>
+      <button class="icon" id="b-collapse" title="Collapse to strip">»</button>
+    </div>
+  </header>
+
+  <section class="capture">
+    <textarea id="cap" rows="1" placeholder="Capture anything…  e.g. call Ahmed friday 4pm" spellcheck="true"></textarea>
+    <div class="cap-row">
+      <div class="kinds" id="kinds">
+        <button data-kind="note">Note</button>
+        <button data-kind="task">Task</button>
+        <button data-kind="reminder">Reminder</button>
+      </div>
+      <div class="cap-hint" id="cap-hint">Enter to save · Tab to switch</div>
+    </div>
+    <div class="cap-preview hidden" id="cap-preview"></div>
+  </section>
+
+  <section class="answer hidden" id="answer">
+    <div class="q" id="answer-q"></div>
+    <div class="a" id="answer-a"></div>
+    <div class="row gap">
+      <button class="small" id="b-answer-copy">Copy</button>
+      <button class="small" id="b-answer-note">Save as note</button>
+      <button class="small ghost" id="b-answer-close">Close</button>
+      <span class="muted tiny" id="answer-meta"></span>
+    </div>
+  </section>
+
+  <section id="brief"></section>
+  <section id="alerts"></section>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="today" class="on">Today</button>
+    <button data-tab="tasks">Tasks</button>
+    <button data-tab="notes">Notes</button>
+    <button data-tab="day">Day</button>
+    <button data-tab="clients">Clients</button>
+    <button data-tab="money">Money</button>
+    <button data-tab="tools">Tools</button>
+  </nav>
+
+  <div class="scroll" id="scroll">
+    <section class="view" id="v-today"></section>
+    <section class="view hidden" id="v-tasks"></section>
+    <section class="view hidden" id="v-notes">
+      <div class="notes-bar">
+        <input id="note-search" placeholder="Search notes" type="search">
+        <button class="small" id="b-new-note">＋ New</button>
+      </div>
+      <div class="notes" id="notes"></div>
+    </section>
+    <section class="view hidden" id="v-day"></section>
+    <section class="view hidden" id="v-clients"></section>
+    <section class="view hidden" id="v-money"></section>
+    <section class="view hidden" id="v-tools"></section>
+  </div>
+
+  <footer class="foot">
+    <span id="f-ai" class="dot" title="Local AI"></span>
+    <span id="f-ai-text"></span>
+    <span id="f-phone" class="dot"></span>
+    <span id="f-text"></span>
+  </footer>
+</main>
+
+<!-- ============ SETTINGS ============ -->
+<div class="sheet hidden" id="settings">
+  <div class="sheet-head">
+    <h2>Settings</h2>
+    <button class="icon" id="b-settings-close" title="Close">✕</button>
+  </div>
+  <div class="sheet-body">
+    <h3>📱 iPhone reminders</h3>
+    <p class="muted">Your iPhone gets every reminder, even when this PC is off. Margin schedules each one on ntfy up to 3 days ahead.</p>
+    <ol class="steps">
+      <li>Install <b>ntfy</b> from the App Store (free).</li>
+      <li>Open it, tap <b>＋</b>, and enter this topic:</li>
+    </ol>
+    <div class="topic"><code id="st-topic"></code><button class="small" id="b-copy-topic">Copy</button></div>
+    <ol class="steps" start="3"><li>Allow notifications, then press <b>Send test</b>.</li></ol>
+    <label class="row"><input type="checkbox" id="st-phone"> Send reminders to my phone</label>
+    <label class="row"><input type="checkbox" id="st-hide"> Hide reminder text on the phone (shows just "Reminder")</label>
+    <div class="row gap">
+      <button class="small" id="b-test">Send test</button>
+      <button class="small ghost" id="b-new-topic" title="Use if the topic leaked">New topic</button>
+      <span class="muted" id="st-phone-status"></span>
+    </div>
+    <p class="muted tiny">The topic works like a password. Anyone who knows it can read the pushes, so keep it private.</p>
+
+    <h3>✨ Local AI</h3>
+    <p class="muted">Runs on your GPU through Ollama. Nothing is sent to the internet. It reads what you type, explains your day, writes your morning brief and answers questions that start with <code>?</code>.</p>
+    <label class="row"><input type="checkbox" id="st-ai"> Use local AI</label>
+    <p class="muted tiny" id="st-ai-status"></p>
+    <label class="field">Model (empty = best installed) <input id="st-ai-model" placeholder="qwen3.5:9b"></label>
+    <div class="row gap">
+      <button class="small" id="b-ai-model">Save model</button>
+      <button class="small ghost" id="b-ai-unload" title="The model also unloads itself 10 minutes after last use">Free GPU memory now</button>
+    </div>
+
+    <h3>💼 My business (for invoices and proposals)</h3>
+    <label class="field">Name / business name <input id="pf-name"></label>
+    <label class="field">Email <input id="pf-email"></label>
+    <label class="field">Address <textarea id="pf-address" rows="2"></textarea></label>
+    <label class="field">Default currency <input id="pf-currency" placeholder="USD"></label>
+    <label class="field">Payment details (shown on invoices) <textarea id="pf-payment" rows="3" placeholder="Bank / Payoneer / Wise details"></textarea></label>
+    <label class="field">About me (used by the AI when writing proposals) <textarea id="pf-about" rows="4" placeholder="AI engineer: LLM apps, RAG, agents, WhatsApp bots… past projects…"></textarea></label>
+    <button class="small" id="b-profile">Save business details</button>
+
+    <h3>🕘 Activity timeline</h3>
+    <p class="muted">Margin records which app and window is in front, every 2 seconds, so the Timeline tab can show your whole day. Nothing else is recorded: no keystrokes, no screenshots. Titles of password managers and private browser windows are hidden. It all stays on this PC and is deleted after 180 days.</p>
+    <label class="row"><input type="checkbox" id="st-track"> Record my activity</label>
+
+    <h3>💾 Backups</h3>
+    <p class="muted">A copy of everything is saved once a day. The last 30 copies are kept.</p>
+    <label class="field">Backup folder <input id="st-backup-dir"></label>
+    <div class="row gap">
+      <button class="small" id="b-backup-save">Save folder</button>
+      <button class="small" id="b-backup">Back up now</button>
+    </div>
+    <p class="muted tiny" id="st-backup-last"></p>
+
+    <h3>🗒 Import notes</h3>
+    <p class="muted">Paste your old Sticky Notes here. Put a blank line or <code>---</code> between notes.</p>
+    <textarea id="st-import" rows="5" placeholder="First note…&#10;&#10;Second note…"></textarea>
+    <div class="row gap"><button class="small" id="b-import">Import</button><span class="muted" id="st-import-msg"></span></div>
+
+    <h3>⌨ Shortcuts</h3>
+    <ul class="keys">
+      <li><kbd id="st-hotkey"></kbd> quick capture from anywhere</li>
+      <li><kbd>Enter</kbd> save · <kbd>Shift+Enter</kbd> new line · <kbd>Tab</kbd> note / task / reminder</li>
+      <li><kbd>Esc</kbd> close the pad</li>
+      <li>Prefixes: <code>note:</code> <code>todo:</code> <code>remind me…</code> <code>lead:</code> new lead · <code>?</code> ask · <code>/</code> search by meaning</li>
+    </ul>
+
+    <h3>📁 Data</h3>
+    <p class="muted tiny" id="st-data"></p>
+    <button class="small" id="b-data">Open data folder</button>
+  </div>
+</div>
+
+<!-- ============ GENERIC EDITOR / DETAIL SHEET ============ -->
+<div class="sheet hidden" id="modal">
+  <div class="sheet-head">
+    <h2 id="modal-title"></h2>
+    <button class="icon" id="modal-close" title="Close">✕</button>
+  </div>
+  <div class="sheet-body" id="modal-body"></div>
+</div>
+
+<div class="snack hidden" id="snack"><span id="snack-text"></span><button id="snack-undo">Undo</button></div>
+
+<script src="/app.js"></script>
+<script src="/modules.js"></script>
+</body>
+</html>

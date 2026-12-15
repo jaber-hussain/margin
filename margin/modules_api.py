@@ -1,0 +1,296 @@
+"""API actions for Client Hunt, Freelance Desk, AI Toolkit and Search (mixed into the Margin app)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+
+from . import brain, crm, toolkit
+from .ai import AIError
+from .config import DATA_DIR
+from .db import now_ts
+from .server import ApiError
+
+log = logging.getLogger("margin.modules")
+
+GENERIC_TABLES = {"snippets", "experiments", "reading", "payments"}
+
+
+class ModulesMixin:
+    # The Margin class provides: store, ai, cfg, changed(), _need_ai(), _ai_jobs, search_index
+
+    # ============================================================ profile
+    def profile(self) -> dict:
+        return json.loads(self.store.get_kv("profile", "{}") or "{}")
+
+    def profile_save(self, body: dict) -> dict:
+        p = self.profile()
+        for k in ("name", "email", "address", "currency", "payment", "about"):
+            if k in body:
+                p[k] = str(body[k])[:4000]
+        self.store.set_kv("profile", json.dumps(p))
+        return p
+
+    # ========================================================= client hunt
+    _lead_cache: tuple[float, list] = (0.0, [])
+
+    def lead_suggestions_cached(self) -> list[dict]:
+        t, data = self._lead_cache
+        if time.time() - t > 60:
+            data = crm.lead_suggestions(self.store)
+            self._lead_cache = (time.time(), data)
+        return data
+
+    def clients_overview(self) -> dict:
+        clients = crm.list_clients(self.store)
+        start, end = crm.period_bounds("week")
+        hrs = crm.hours_by_client(self.store, start, end, [c for c in clients if c["stage"] == "won"])
+        for c in clients:
+            c["hours_week"] = hrs.get(c["id"], {}).get("secs", 0)
+        return {
+            "clients": clients,
+            "stages": [{"key": s, "label": crm.STAGE_LABEL[s]} for s in crm.STAGES],
+            "sources": crm.SOURCES,
+            "suggestions": self.lead_suggestions_cached(),
+        }
+
+    def client_detail(self, cid: int) -> dict:
+        c = self.store.get("clients", cid)
+        if not c or c["deleted_at"]:
+            raise ApiError(404, "No such client")
+        start, end = crm.period_bounds("month")
+        hrs = crm.hours_by_client(self.store, start, end, [c]).get(cid, {"secs": 0, "days": {}})
+        return {
+            "client": crm.client_view(self.store, c, now_ts()),
+            "events": crm.events(self.store, cid),
+            "hours_month": hrs["secs"],
+            "tasks": self.store.q("SELECT * FROM tasks WHERE client_id=? AND deleted_at IS NULL ORDER BY done_at IS NOT NULL, due_at", (cid,)),
+            "invoices": self.store.q("SELECT * FROM invoices WHERE client_id=? AND deleted_at IS NULL ORDER BY issued_at DESC", (cid,)),
+            "stages": [{"key": s, "label": crm.STAGE_LABEL[s]} for s in crm.STAGES],
+        }
+
+    def client_create(self, body: dict) -> dict:
+        if not str(body.get("name", "")).strip():
+            raise ApiError(400, "A name is needed")
+        c = self.store.insert("clients", body)
+        crm.add_event(self.store, c["id"], "note", "Added")
+        self.changed()
+        return c
+
+    def client_update(self, cid: int, body: dict) -> dict:
+        stage = body.pop("stage", None)
+        c = self.store.update("clients", cid, body)
+        if stage:
+            c = crm.set_stage(self.store, cid, stage)
+        self.changed()
+        return c
+
+    def client_delete(self, cid: int, undo: bool = False) -> None:
+        self.store.soft_delete("clients", cid, undo)
+        self.changed()
+
+    def client_log(self, cid: int, body: dict) -> dict:
+        kind = body.get("kind", "note")
+        if kind not in ("note", "message", "call", "proposal", "reply"):
+            raise ApiError(400, "bad kind")
+        days = int(body["follow_days"]) if body.get("follow_days") else None
+        if kind == "note":
+            crm.add_event(self.store, cid, "note", body.get("text", ""))
+            res = {"client": self.store.get("clients", cid), "task": None}
+        else:
+            res = crm.log_contact(self.store, cid, kind, body.get("text", ""), days)
+        self.changed()
+        return res
+
+    def lead_add(self, body: dict) -> dict:
+        c = crm.lead_from_suggestion(self.store, body["key"], body.get("source", "other"), body.get("title", ""))
+        self._lead_cache = (0.0, [])
+        self.changed()
+        return c
+
+    def lead_dismiss(self, key: str) -> None:
+        crm.dismiss_lead(self.store, key)
+        self._lead_cache = (0.0, [])
+
+    def lead_from_text(self, text: str) -> dict:
+        """'lead: Sara, needs AI agent for support, upwork, $1500' -> a new lead (AI reads it if available)."""
+        text = re.sub(r"^\s*lead\s*:\s*", "", text, flags=re.I).strip()
+        fields = None
+        if self.cfg.ai_enabled and self.ai_status.get("available"):
+            try:
+                fields = brain.extract_lead(self.ai, text)
+            except (AIError, ValueError):
+                fields = None
+        if not fields:
+            parts = [p.strip() for p in text.split(",")]
+            src = next((s for s in crm.SOURCES if s in text.lower()), "other")
+            money = re.search(r"\$\s?(\d[\d,]*)", text)
+            fields = {"name": parts[0][:120], "company": "", "source": src, "notes": text,
+                      "value": float(money.group(1).replace(",", "")) if money else 0, "contact": ""}
+        c = self.store.insert("clients", {**fields, "stage": "found"})
+        crm.add_event(self.store, c["id"], "note", f"Captured: {text}")
+        self.changed()
+        return c
+
+    def proposal_draft(self, cid: int, extra: str = "") -> dict:
+        self._need_ai()
+        c = self.store.get("clients", cid)
+        self._ai_jobs.add("proposal")
+        try:
+            text = brain.draft_proposal(self.ai, c, crm.events(self.store, cid), self.profile(), extra)
+        except AIError as e:
+            raise ApiError(502, str(e))
+        finally:
+            self._ai_jobs.discard("proposal")
+        return {"text": text, "ms": self.ai.last_ms}
+
+    def followup_draft(self, cid: int) -> dict:
+        self._need_ai()
+        c = self.store.get("clients", cid)
+        try:
+            text = brain.draft_followup(self.ai, c, crm.events(self.store, cid))
+        except AIError as e:
+            raise ApiError(502, str(e))
+        return {"text": text, "ms": self.ai.last_ms}
+
+    # ======================================================= freelance desk
+    def desk(self, period: str = "month") -> dict:
+        start, end = crm.period_bounds(period)
+        won = [c for c in self.store.rows("clients") if c["stage"] == "won"]
+        hrs = crm.hours_by_client(self.store, start, end, won)
+        invoices = self.store.q(
+            """SELECT i.*, c.name AS client_name, c.company AS client_company FROM invoices i
+               JOIN clients c ON c.id=i.client_id WHERE i.deleted_at IS NULL ORDER BY i.issued_at DESC LIMIT 50""")
+        return {
+            "period": period,
+            "hours": sorted(({"client_id": c["id"], "name": c["company"] or c["name"], "secs": hrs.get(c["id"], {}).get("secs", 0),
+                              "rate": c["rate"], "currency": c["currency"], "match": c["match"]} for c in won), key=lambda h: -h["secs"]),
+            "earnings": crm.earnings(self.store),
+            "invoices": invoices,
+            "payments": self.store.q("SELECT p.*, c.name AS client_name FROM payments p LEFT JOIN clients c ON c.id=p.client_id "
+                                     "WHERE p.deleted_at IS NULL ORDER BY p.ts DESC LIMIT 20"),
+            "clients": [{"id": c["id"], "name": c["company"] or c["name"], "rate": c["rate"], "currency": c["currency"]} for c in won],
+            "profile": self.profile(),
+        }
+
+    def invoice_create(self, body: dict) -> dict:
+        start, end = crm.period_bounds(body.get("period", "month"))
+        rate = float(body["rate"]) if body.get("rate") not in (None, "") else None
+        try:
+            inv = crm.build_invoice(self.store, int(body["client_id"]), start, end, rate)
+        except (ValueError, KeyError) as e:
+            raise ApiError(400, str(e))
+        return inv
+
+    def invoice_update(self, iid: int, body: dict) -> dict:
+        if "lines" in body:
+            crm.recompute_total(self.store, iid, body.pop("lines"))
+        if body.get("status") == "paid":
+            body.pop("status")
+            crm.mark_paid(self.store, iid)
+        return self.store.update("invoices", iid, body)
+
+    def invoice_open(self, iid: int) -> dict:
+        inv = self.store.get("invoices", iid)
+        client = self.store.get("clients", inv["client_id"])
+        out = DATA_DIR / "invoices" / f"{inv['number']}.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(crm.invoice_html(inv, client, self.profile()), encoding="utf-8")
+        os.startfile(str(out))
+        return {"path": str(out)}
+
+    # ============================================================ toolkit
+    def prompts(self) -> list[dict]:
+        return toolkit.list_prompts(self.store)
+
+    def prompt_create(self, body: dict) -> dict:
+        p = toolkit.create_prompt(self.store, body.get("name", ""), body.get("body", ""), body.get("tags", ""))
+        self.changed()
+        return p
+
+    def prompt_save(self, pid: int, body: dict) -> dict:
+        p = toolkit.save_prompt(self.store, pid, body.get("name"), body.get("body"), body.get("tags"), body.get("note", ""))
+        self.changed()
+        return p
+
+    def prompt_run(self, body: dict) -> dict:
+        self._need_ai()
+        self._ai_jobs.add("prompt")
+        try:
+            return toolkit.run_prompt(self.ai, body.get("body", ""), body.get("input", ""), float(body.get("temperature", 0.7)))
+        except AIError as e:
+            raise ApiError(502, str(e))
+        finally:
+            self._ai_jobs.discard("prompt")
+
+    def table_list(self, table: str) -> list[dict]:
+        self._check_table(table)
+        return self.store.rows(table)
+
+    def table_create(self, table: str, body: dict) -> dict:
+        self._check_table(table)
+        if table == "payments":
+            body.setdefault("ts", now_ts())
+        row = self.store.insert(table, body)
+        self.changed()
+        return row
+
+    def table_update(self, table: str, rid: int, body: dict) -> dict:
+        self._check_table(table)
+        row = self.store.update(table, rid, body)
+        self.changed()
+        return row
+
+    def table_delete(self, table: str, rid: int, undo: bool = False) -> None:
+        self._check_table(table)
+        self.store.soft_delete(table, rid, undo)
+        self.changed()
+
+    @staticmethod
+    def _check_table(table: str) -> None:
+        if table not in GENERIC_TABLES:
+            raise ApiError(404, "no such list")
+
+    def toolkit_overview(self) -> dict:
+        return {
+            "prompts": self.prompts(),
+            "snippets": self.store.rows("snippets"),
+            "experiments": self.store.rows("experiments"),
+            "experiment_statuses": toolkit.EXPERIMENT_STATUSES,
+            "reading": self.store.rows("reading", order="status='read', updated_at DESC"),
+            "reading_suggestions": toolkit.reading_suggestions(self.store),
+        }
+
+    def gpu(self) -> dict:
+        return {**toolkit.gpu_stats(), "ai": self.ai_status}
+
+    # ============================================================= search
+    def search(self, q: str) -> dict:
+        idx = self.search_index
+        if not idx.ready():
+            raise ApiError(503, "Search model not installed (run: ollama pull nomic-embed-text)")
+        if idx.count == 0:
+            idx.update()
+        try:
+            return {"results": idx.search(q), "indexed": idx.count}
+        except AIError as e:
+            raise ApiError(502, str(e))
+
+    def index_tick(self) -> None:
+        idx = self.search_index
+        if not self.cfg.ai_enabled or not idx.ready() or not self._ai_ready(background=True):
+            return
+        if idx.last_run and now_ts() - idx.last_run < 90:
+            return
+        if self._ai_jobs:
+            return  # something you asked for is running; index later
+        try:
+            n = idx.update(max_new=64)  # small steps so your own requests never wait long
+            if n:
+                log.info("search index: %d updated, %d total", n, idx.count)
+        except Exception as e:
+            idx.error = str(e)
+            log.warning("search index update failed: %s", e)

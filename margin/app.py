@@ -1,0 +1,656 @@
+"""Margin main process: wires storage, reminders, phone push, the local API and the pad window."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import OrderedDict
+import logging
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+from datetime import datetime, timedelta
+from logging.handlers import RotatingFileHandler
+
+from . import __version__
+from . import activity, brain, crm
+from .modules_api import ModulesMixin
+from .search import Index
+from .ai import AIError, LocalAI
+from .backup import backup_if_due
+from .capture import guess
+from .config import DATA_DIR, Config, load_config
+from .db import Store, now_ts
+from .notify import toast
+from .phone import Phone, PhoneError
+from .reminders import Engine
+from .server import ApiError, Server
+from .timeparse import describe_repeat, parse
+
+log = logging.getLogger("margin")
+
+WINDOW_TITLE = "Margin Pad"
+
+
+def _hotkey_label(spec: str) -> str:
+    return "+".join(p if p == "`" else p.capitalize() for p in spec.split("+"))
+
+
+def setup_logging() -> None:
+    logs = DATA_DIR / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(logs / "margin.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+    if sys.stderr is not None and sys.stderr.isatty():
+        root.addHandler(logging.StreamHandler())
+
+
+# =================================================================== event pad
+class EventBus:
+    """Fan-out of small JSON events to every open /api/events stream (the pad UI)."""
+
+    def __init__(self):
+        self._subs: list = []
+        self._lock = threading.Lock()
+
+    def subscribe(self):
+        import queue
+
+        q = queue.Queue(maxsize=100)
+        with self._lock:
+            self._subs.append(q)
+        return q
+
+    def unsubscribe(self, q) -> None:
+        with self._lock:
+            if q in self._subs:
+                self._subs.remove(q)
+
+    def publish(self, event: dict) -> None:
+        with self._lock:
+            subs = list(self._subs)
+        for q in subs:
+            try:
+                q.put_nowait(event)
+            except Exception:
+                pass
+
+
+class EventPad:
+    """Pad stand-in when the window lives in the Tauri shell: requests become events for the UI,
+    which asks Tauri to move the window."""
+
+    def __init__(self, margin: "Margin"):
+        self.m = margin
+        self.hwnd = 0
+        self.mode = "strip"
+        self.user_hidden = False
+
+    def set_mode(self, mode: str) -> str:
+        self.m.events.publish({"type": "mode", "mode": mode})
+        return mode
+
+    def open(self) -> None:
+        self.m.events.publish({"type": "open"})
+
+    def open_capture(self) -> None:
+        self.m.events.publish({"type": "capture"})
+
+    def toggle_hidden(self) -> None:
+        self.m.events.publish({"type": "toggle"})
+
+    def push_js(self, code: str) -> None:
+        self.m.events.publish({"type": "refresh"})
+
+    def detach(self) -> None:
+        pass
+
+
+# ========================================================================= margin
+class Margin(ModulesMixin):
+    def __init__(self, cfg: Config, store: Store, token: str | None = None, headless: bool = False):
+        self.cfg = cfg
+        self.store = store
+        self.token = token or secrets.token_urlsafe(24)
+        self.headless = headless
+        self.events = EventBus()
+        self.shell_hotkey = os.environ.get("MARGIN_HOTKEY", "")
+        self.stopping = threading.Event()
+        self.wake = threading.Event()
+        self.started_at = now_ts()
+        self.pad = EventPad(self)
+        self.tracker: activity.Tracker | None = None
+        self.ai = LocalAI(cfg.ai_url, cfg.ai_model, keep_alive=cfg.ai_keep_alive)
+        self.ai_status: dict = {"available": False, "reason": "Checking…"}
+        self._ai_cache: OrderedDict[str, dict | None] = OrderedDict()
+        self._ai_jobs: set[str] = set()
+        self._last_warm = 0.0
+        self.search_index = Index(store, self.ai)
+
+        def phone_factory():
+            if self.cfg.phone_enabled and self.cfg.ntfy_topic:
+                return self._phone()
+            return None
+
+        phone_factory.raw = self._phone
+        self.engine = Engine(store, phone_factory, on_alert=self._on_alert)
+
+    def _phone(self) -> Phone:
+        return Phone(self.cfg.ntfy_server, self.cfg.ntfy_topic, hide_text=self.cfg.phone_hide_text)
+
+    def changed(self) -> None:
+        self.engine.mark_changed()
+        self.wake.set()
+
+    # ------------------------------------------------------------ background
+    def run_engine(self) -> None:
+        last_backup_check = 0.0
+        while not self.stopping.is_set():
+            try:
+                self.engine.tick()
+            except Exception:
+                log.exception("engine tick failed")
+            if time.time() - last_backup_check > 3600:
+                last_backup_check = time.time()
+                try:
+                    backup_if_due(self.store, self.cfg.backup_dir, self.cfg.backup_keep)
+                    self.store.prune_activity(now_ts() - self.cfg.activity_keep_days * 86400)
+                except Exception:
+                    log.exception("backup/prune failed")
+            self.wake.wait(5)
+            self.wake.clear()
+
+    def _on_alert(self, alerts: list[dict]) -> None:
+        missed = [a for a in alerts if a["missed"]]
+        live = [a for a in alerts if not a["missed"]]
+        for a in live:
+            toast("⏰ " + a["title"], _fmt(a["due_at"]), on_click=self.pad.open)
+        if missed:
+            names = ", ".join(a["title"] for a in missed[:3]) + ("…" if len(missed) > 3 else "")
+            toast(f"While you were away: {len(missed)} missed", names, on_click=self.pad.open)
+        if self.pad.mode == "strip":
+            self.pad.set_mode("peek")
+        self.pad.push_js("window.margin && margin.refresh(true)")
+
+    # -------------------------------------------------------------- api: read
+    def state(self) -> dict:
+        return {
+            "version": __version__,
+            "now": now_ts(),
+            "notes": self.store.list_notes(),
+            "tasks": [self._task_view(t) for t in self.store.list_tasks()],
+            "alerts": self.store.open_alerts(),
+            "mode": self.pad.mode,
+            "hotkey": self.shell_hotkey or _hotkey_label(self.cfg.hotkey),
+            "settings": {
+                "phone_enabled": self.cfg.phone_enabled,
+                "phone_hide_text": self.cfg.phone_hide_text,
+                "ntfy_server": self.cfg.ntfy_server,
+                "ntfy_topic": self.cfg.ntfy_topic,
+                "backup_dir": self.cfg.backup_dir,
+                "tracking_enabled": self.cfg.tracking_enabled,
+                "activity_keep_days": self.cfg.activity_keep_days,
+                "ai_enabled": self.cfg.ai_enabled,
+                "ai_model": self.cfg.ai_model,
+            },
+            "phone_status": self.engine.phone_status,
+            "backup": {
+                "last_day": self.store.get_kv("last_backup_day"),
+                "last_path": self.store.get_kv("last_backup_path"),
+            },
+            "data_dir": str(DATA_DIR),
+            "activity": self._activity_status(),
+            "ai": {**self.ai_status, "enabled": self.cfg.ai_enabled, "busy": sorted(self._ai_jobs)},
+            "brief": self._brief_today(),
+            "followups": [{"id": c["id"], "name": c["name"], "company": c["company"], "stage": c["stage_label"],
+                           "last_contact": c["last_contact"]} for c in crm.followups(self.store)],
+            "lead_suggestions": len(self.lead_suggestions_cached()),
+        }
+
+    # ------------------------------------------------------- activity trail
+    def start_tracker(self, own_pid: int | None = None) -> None:
+        from . import winapi
+
+        self.tracker = activity.Tracker(
+            self.store,
+            enabled=lambda: self.cfg.tracking_enabled,
+            own_pid=own_pid or os.getpid(),
+            fullscreen=lambda: winapi.foreground_is_fullscreen(self.pad.hwnd),
+        )
+        self.tracker.start()
+
+    def _activity_status(self) -> dict:
+        start, end = activity.day_bounds(datetime.now().date())
+        now = now_ts()
+        cur = self.tracker.cur if self.tracker else None
+        active = 0
+        for r in self.store.activity_between(start, end):
+            if r["kind"] != "active":
+                continue
+            r_end = int(cur["last"]) if cur and cur["id"] == r["id"] else r["end_ts"]
+            active += max(0, min(r_end, end, now) - max(r["start_ts"], start))
+        paused = int(self.store.get_kv("activity_paused_until", "0") or 0)
+        return {
+            "enabled": self.cfg.tracking_enabled,
+            "running": self.tracker is not None,
+            "paused_until": paused if paused > now else None,
+            "active_today": max(0, active),
+        }
+
+    def activity_day(self, day: str | None) -> dict:
+        d = datetime.strptime(day, "%Y-%m-%d").date() if day else datetime.now().date()
+        start, end = activity.day_bounds(d)
+        if self.tracker and self.tracker.cur:
+            with self.tracker.lock:  # write the open stretch so "now" is included
+                cur = self.tracker.cur
+                if cur:
+                    self.store.extend_activity(cur["id"], int(cur["last"]))
+        rows = self.store.activity_between(start, end)
+        out = activity.summarize(rows, start, end, now_ts())
+        out["day"] = d.isoformat()
+        out["is_today"] = d == datetime.now().date()
+        return out
+
+    def activity_pause(self, minutes: int) -> dict:
+        until = now_ts() + minutes * 60 if minutes > 0 else 0
+        self.store.set_kv("activity_paused_until", str(until))
+        if self.tracker and until:
+            self.tracker.close()
+        return self._activity_status()
+
+    def activity_forget(self, minutes: int) -> dict:
+        removed = self.tracker.forget(minutes) if self.tracker else self.store.forget_activity_since(now_ts() - minutes * 60)
+        return {"removed": removed}
+
+    @staticmethod
+    def _task_view(t: dict) -> dict:
+        t = dict(t)
+        t["repeat_label"] = describe_repeat(t["repeat"])
+        return t
+
+    # ------------------------------------------------------------ api: write
+    def preview(self, text: str, force: str | None) -> dict:
+        return guess(text, force=force).to_dict()
+
+    def capture(self, text: str, force: str | None) -> dict:
+        text = (text or "").strip()
+        if not text:
+            raise ApiError(400, "Nothing to save")
+        if re.match(r"^\s*lead\s*:", text, flags=re.I):
+            return {"kind": "lead", "item": self.lead_from_text(text)}
+        smart = self._ai_cache.get(text) if self.cfg.ai_enabled else None
+        if smart and (force in (None, smart["kind"]) or (force == "task" and smart["kind"] == "reminder")):
+            kind = force or smart["kind"]
+            if kind == "note":
+                item = self.store.add_note(text)
+            elif kind == "task" or not smart["when"]:
+                item = self.store.add_task(smart["title"])
+                kind = "task"
+            else:
+                item = self.store.add_task(smart["title"], due_at=smart["when"], remind_at=smart["when"], repeat=smart["repeat"])
+            self.changed()
+            return {"kind": kind, "item": item, "ai": True}
+        g = guess(text, force=force)
+        if g.kind == "note":
+            item = self.store.add_note(g.body)
+        elif g.kind == "task":
+            item = self.store.add_task(g.title)
+        else:
+            if g.when is None:
+                raise ApiError(400, "Add a time for the reminder, e.g. 'at 5pm', 'tomorrow', 'in 20 min'")
+            ts = int(g.when.timestamp())
+            if ts < now_ts() - 60 and not g.repeat:
+                # Time already passed (e.g. "today 9am" typed at noon): an overdue task, no alarm.
+                item = self.store.add_task(g.title, due_at=ts)
+            else:
+                item = self.store.add_task(g.title, due_at=ts, remind_at=ts, repeat=g.repeat)
+        self.changed()
+        return {"kind": g.kind, "item": item}
+
+    def edit_task(self, tid: int, body: dict) -> dict:
+        fields = {k: body[k] for k in ("title", "notes", "priority") if k in body}
+        if body.get("clear_when"):
+            fields.update(remind_at=None, due_at=None, repeat=None)
+        elif body.get("when_text"):
+            p = parse(body["when_text"])
+            if not p.when:
+                raise ApiError(400, f"Couldn't understand the time '{body['when_text']}'")
+            ts = int(p.when.timestamp())
+            fields.update(remind_at=ts, due_at=ts, repeat=p.repeat)
+        task = self.store.update_task(tid, **fields)
+        if "remind_at" in fields:
+            self.store.ack_alerts_for_task(tid)  # rescheduled: the old alert is handled
+        self.changed()
+        return self._task_view(task) if task else None
+
+    def task_done(self, tid: int, done: bool) -> dict | None:
+        task = self.store.set_done(tid, done)
+        self.changed()
+        return self._task_view(task) if task else None
+
+    def snooze(self, tid: int, minutes: int) -> dict | None:
+        ts = now_ts() + max(1, minutes) * 60
+        task = self.store.get_task(tid)
+        if not task:
+            raise ApiError(404, "no such task")
+        self.store.ack_alerts_for_task(tid)
+        if task["repeat"]:
+            # Keep the routine's schedule; add a one-off follow-up instead.
+            self.store.add_task(task["title"], due_at=ts, remind_at=ts)
+        else:
+            self.store.update_task(tid, remind_at=ts)
+        self.changed()
+        return self._task_view(self.store.get_task(tid))
+
+    def delete_task(self, tid: int) -> None:
+        self.store.delete_task(tid)
+        self.changed()
+
+    def restore_task(self, tid: int) -> None:
+        self.store.restore_task(tid)
+        self.changed()
+
+    def parse_when(self, text: str) -> dict:
+        p = parse(text)
+        return {
+            "when": int(p.when.timestamp()) if p.when else None,
+            "repeat": p.repeat,
+            "repeat_label": describe_repeat(p.repeat),
+        }
+
+    def update_settings(self, body: dict) -> dict:
+        if "ai_model" in body:
+            self.cfg.ai_model = str(body["ai_model"] or "")
+            self.ai.model = self.cfg.ai_model
+        for key in ("phone_enabled", "phone_hide_text", "tracking_enabled", "ai_enabled"):
+            if key in body:
+                setattr(self.cfg, key, bool(body[key]))
+        if "backup_dir" in body and str(body["backup_dir"]).strip():
+            self.cfg.backup_dir = str(body["backup_dir"]).strip()
+        if body.get("new_topic"):
+            self.cfg.ntfy_topic = "margin-" + secrets.token_urlsafe(18).replace("_", "x").replace("-", "y").lower()
+            self.store.x("UPDATE tasks SET phone_seq=NULL, phone_for=NULL")
+        self.cfg.save()
+        self.changed()
+        return self.state()["settings"]
+
+    def phone_test(self) -> dict:
+        try:
+            self._phone().test()
+        except PhoneError as e:
+            raise ApiError(502, f"Couldn't reach ntfy: {e}")
+        return {"sent": True}
+
+    def backup_now(self) -> dict:
+        path = backup_if_due(self.store, self.cfg.backup_dir, self.cfg.backup_keep, force=True)
+        return {"path": str(path)}
+
+    def import_text(self, text: str) -> dict:
+        text = (text or "").replace("\r\n", "\n").strip()
+        if not text:
+            raise ApiError(400, "Paste some notes first")
+        if re.search(r"^\s*-{3,}\s*$", text, flags=re.M):
+            parts = re.split(r"^\s*-{3,}\s*$", text, flags=re.M)
+        else:
+            parts = re.split(r"\n\s*\n", text)
+        parts = [p.strip() for p in parts if p.strip()]
+        for p in reversed(parts):
+            self.store.add_note(p, source="import")
+        return {"imported": len(parts)}
+
+    def pad_mode(self, mode: str) -> dict:
+        return {"mode": self.pad.set_mode(mode)}
+
+    def open_data_folder(self) -> None:
+        os.startfile(str(DATA_DIR))
+
+    # ---------------------------------------------------------------- local AI
+    def run_ai_worker(self) -> None:
+        """Keeps AI status fresh and makes the morning brief once a day."""
+        while not self.stopping.is_set():
+            try:
+                self.ai_status = self.ai.status() if self.cfg.ai_enabled else {"available": False, "reason": "Turned off"}
+            except Exception as e:
+                self.ai_status = {"available": False, "reason": str(e)}
+            try:
+                self._maybe_morning_brief()
+            except Exception:
+                log.exception("morning brief failed")
+            try:
+                self.index_tick()
+            except Exception:
+                log.exception("search index failed")
+            self.stopping.wait(20)
+
+    def _ai_ready(self, background: bool = False) -> bool:
+        if not self.cfg.ai_enabled or not self.ai_status.get("available"):
+            return False
+        if background:
+            from . import winapi
+
+            if winapi.foreground_is_fullscreen(self.pad.hwnd):
+                return False  # a game or video owns the GPU right now
+        return True
+
+    def _need_ai(self) -> None:
+        if not self.cfg.ai_enabled:
+            raise ApiError(409, "Local AI is turned off (Settings).")
+        if not self.ai_status.get("available"):
+            self.ai_status = self.ai.status()
+        if not self.ai_status.get("available"):
+            raise ApiError(503, "Local AI isn't ready: " + self.ai_status.get("reason", "unknown"))
+
+    def ai_warm(self) -> None:
+        if self._ai_ready(background=True) and time.time() - self._last_warm > 240 and not self.ai_status.get("loaded"):
+            self._last_warm = time.time()
+            threading.Thread(target=self.ai.warm_up, daemon=True, name="ai-warm").start()
+
+    def capture_ai(self, text: str) -> dict | None:
+        text = (text or "").strip()
+        if not text or "\n" in text or text.startswith("?") or not self._ai_ready():
+            return None
+        low = text.lower()
+        if low.startswith(("note:", "n:", "idea:", "todo:", "task:", "t:")):
+            return None  # explicit prefixes: the rules already know
+        if text in self._ai_cache:
+            return self._ai_cache[text]
+        now = datetime.now().astimezone()
+        result = brain.ai_capture(self.ai, text, now)
+        rules = guess(text, now=now)
+        if rules.kind == "reminder" and rules.when and (result is None or result["kind"] != "reminder"):
+            # The rules saw a clear day/time the model missed: keep the model's cleaner title, use the rule's time.
+            ts = int(rules.when.timestamp())
+            result = {"kind": "reminder", "title": (result or {}).get("title") or rules.title, "when": ts,
+                      "repeat": rules.repeat, "repeat_label": rules.to_dict()["repeat_label"]}
+        self._ai_cache[text] = result
+        while len(self._ai_cache) > 64:
+            self._ai_cache.popitem(last=False)
+        return result
+
+    # -- explain a day -------------------------------------------------------
+    def _explained(self, day: str) -> dict | None:
+        raw = self.store.get_kv(f"explain:{day}")
+        return json.loads(raw) if raw else None
+
+    def explain_get(self, day: str | None) -> dict | None:
+        day = day or datetime.now().date().isoformat()
+        cached = self._explained(day)
+        if not cached:
+            return None
+        lines = brain.day_log_lines(self.activity_day(day))
+        cached["stale"] = cached.get("fp") != brain.day_fingerprint(lines)
+        return cached
+
+    def explain_run(self, day: str | None) -> dict:
+        self._need_ai()
+        day = day or datetime.now().date().isoformat()
+        summary = self.activity_day(day)
+        if not summary["blocks"]:
+            raise ApiError(400, "Nothing recorded on this day yet.")
+        self._ai_jobs.add("explain")
+        try:
+            label = datetime.strptime(day, "%Y-%m-%d").strftime("%A %d %B %Y")
+            result = brain.explain_day(self.ai, summary, label)
+        except AIError as e:
+            raise ApiError(502, str(e))
+        finally:
+            self._ai_jobs.discard("explain")
+        cached = {"fp": brain.day_fingerprint(brain.day_log_lines(summary)), "at": now_ts(), "result": result}
+        self.store.set_kv(f"explain:{day}", json.dumps(cached))
+        cached["stale"] = False
+        return cached
+
+    # -- morning brief ----------------------------------------------------------
+    def _brief_today(self) -> dict | None:
+        raw = self.store.get_kv("brief:" + datetime.now().date().isoformat())
+        return json.loads(raw) if raw else None
+
+    def brief_run(self) -> dict:
+        self._need_ai()
+        now = datetime.now().astimezone()
+        yday = (now.date() - timedelta(days=1)).isoformat()
+        y_summary = self.activity_day(yday)
+        y_ai = (self._explained(yday) or {}).get("result")
+        if not y_ai and y_summary["blocks"]:
+            try:
+                y_ai = self.explain_run(yday)["result"]
+            except ApiError:
+                y_ai = None
+        self._ai_jobs.add("brief")
+        try:
+            b = brain.morning_brief(
+                self.ai, now, self.store.list_tasks(), [a for a in self.store.open_alerts() if a["missed"]],
+                y_summary, y_ai, [n for n in self.store.list_notes() if n["pinned"]],
+            )
+        except AIError as e:
+            raise ApiError(502, str(e))
+        finally:
+            self._ai_jobs.discard("brief")
+        b.update(at=now_ts(), dismissed=False)
+        self.store.set_kv("brief:" + now.date().isoformat(), json.dumps(b))
+        return b
+
+    def brief_dismiss(self) -> None:
+        b = self._brief_today()
+        if b:
+            b["dismissed"] = True
+            self.store.set_kv("brief:" + datetime.now().date().isoformat(), json.dumps(b))
+
+    def _maybe_morning_brief(self) -> None:
+        now = datetime.now()
+        if now.hour < 5 or self._brief_today() or not self._ai_ready(background=True):
+            return
+        cur = self.tracker.cur if self.tracker else None
+        if not (cur and cur["key"][0] == "active" and time.time() - cur["last"] < 60):
+            return  # wait until you're actually at the PC
+        self.brief_run()
+        toast("☀ Your morning brief is ready", "Open the pad to see today's plan.", on_click=self.pad.open)
+        self.pad.push_js("window.margin && margin.refresh(true)")
+
+    # -- ask ---------------------------------------------------------------------
+    def ask(self, question: str) -> dict:
+        question = (question or "").lstrip("?").strip()
+        if not question:
+            raise ApiError(400, "Ask something after the ?")
+        self._need_ai()
+        now = datetime.now().astimezone()
+        days = []
+        for i in range(7):
+            d = (now.date() - timedelta(days=i)).isoformat()
+            label = "TODAY" if i == 0 else "YESTERDAY" if i == 1 else datetime.strptime(d, "%Y-%m-%d").strftime("%A %d %b").upper()
+            days.append((label, self.activity_day(d), (self._explained(d) or {}).get("result")))
+        all_tasks = self.store.list_tasks(include_done_since=now_ts() - 14 * 86400)
+        ctx = brain.build_ask_context(question, now, self.store.list_notes(), all_tasks, days)
+        try:
+            if self.search_index.ready():
+                if self.search_index.count == 0:
+                    self.search_index.update()
+                related = self.search_index.search(question, k=10)
+                if related:
+                    ctx = "RELATED ITEMS (found by meaning):\n" + "\n".join(
+                        f"- [{r['kind_label']}] {r['text'][:300]}" for r in related) + "\n\n" + ctx
+        except Exception as e:
+            log.info("semantic context skipped: %s", e)
+        self._ai_jobs.add("ask")
+        try:
+            answer = brain.ask(self.ai, question, ctx)
+        except AIError as e:
+            raise ApiError(502, str(e))
+        finally:
+            self._ai_jobs.discard("ask")
+        return {"question": question, "answer": answer, "ms": self.ai.last_ms}
+
+    def ai_unload(self) -> None:
+        try:
+            self.ai.unload()
+        except AIError as e:
+            raise ApiError(502, str(e))
+
+    def quit(self) -> None:
+        log.info("quitting")
+        self.stopping.set()
+        self.wake.set()
+        if self.tracker:
+            self.tracker.close()
+        self.pad.detach()
+        os._exit(0)
+
+
+def _fmt(ts: int) -> str:
+    return datetime.fromtimestamp(ts).strftime("%a %d %b, %I:%M %p")
+
+
+# ========================================================================== main
+def main(argv: list[str] | None = None) -> None:
+    """The core. Normally started by margin.exe (the Tauri shell), which owns the window."""
+    ap = argparse.ArgumentParser(prog="margin")
+    ap.add_argument("--server-only", action="store_true", help="dev: serve the pad to a browser, no tracking")
+    ap.add_argument("--headless", action="store_true", help="(default) core for the Tauri shell")
+    ap.add_argument("--port", type=int, default=None)
+    args = ap.parse_args(argv)
+
+    setup_logging()
+    cfg = load_config()
+    if args.port is not None:
+        cfg.port = args.port
+
+    from . import winapi
+
+    if not args.server_only and not winapi.acquire_single_instance():
+        log.info("Margin is already running")
+        return
+
+    store = Store(DATA_DIR / "margin.db")
+    app = Margin(cfg, store, token=os.environ.get("MARGIN_TOKEN") or None, headless=True)
+    server = Server(app, cfg.port, app.token)
+    server.start()
+    log.info("Margin %s on %s", __version__, server.url)
+
+    threading.Thread(target=app.run_engine, daemon=True, name="engine").start()
+    threading.Thread(target=app.run_ai_worker, daemon=True, name="ai").start()
+
+    if args.server_only:
+        print(server.url, flush=True)
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            return
+
+    parent = int(os.environ.get("MARGIN_PARENT_PID", "0") or 0)
+    app.start_tracker(own_pid=parent or None)
+    while not app.stopping.is_set():
+        if parent and not winapi.process_alive(parent):
+            log.info("Tauri shell is gone; stopping")
+            app.quit()
+        app.stopping.wait(3)
+
+
+if __name__ == "__main__":
+    main()

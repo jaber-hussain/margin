@@ -1,0 +1,185 @@
+//! Docks the pad to the screen edge as a Windows "app bar", so maximised windows make room for it.
+//!
+//! Modes:
+//!   strip   thin bar; its width is reserved on the screen edge
+//!   peek    pad open over other windows (only the strip stays reserved)
+//!   docked  pinned open; the full pad width is reserved
+//!   hidden  out of the way (also automatic while a fullscreen game/video is in front)
+
+use std::mem::size_of;
+use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::Shell::{SHAppBarMessage, ABE_LEFT, ABE_RIGHT, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, WM_USER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+};
+
+pub struct Dock {
+    hwnd: isize,
+    right: bool,
+    pub strip: i32,
+    pub open: i32,
+    pub mode: String,
+    registered: bool,
+    pub fullscreen_hidden: bool,
+    last_monitor: (i32, i32, i32, i32),
+}
+
+fn h(v: isize) -> HWND {
+    v as HWND
+}
+
+impl Dock {
+    pub fn new(hwnd: isize, side_right: bool, strip: i32, open: i32) -> Self {
+        Dock { hwnd, right: side_right, strip, open, mode: "strip".into(), registered: false, fullscreen_hidden: false, last_monitor: (0, 0, 0, 0) }
+    }
+
+    fn abd(&self) -> APPBARDATA {
+        let mut abd: APPBARDATA = unsafe { std::mem::zeroed() };
+        abd.cbSize = size_of::<APPBARDATA>() as u32;
+        abd.hWnd = h(self.hwnd);
+        abd.uEdge = if self.right { ABE_RIGHT } else { ABE_LEFT };
+        abd
+    }
+
+    pub fn tool_window(&self) {
+        unsafe {
+            let ex = GetWindowLongPtrW(h(self.hwnd), GWL_EXSTYLE);
+            let ex = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+            SetWindowLongPtrW(h(self.hwnd), GWL_EXSTYLE, ex);
+            SetWindowPos(h(self.hwnd), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    }
+
+    pub fn register(&mut self) {
+        if self.registered {
+            return;
+        }
+        let mut abd = self.abd();
+        abd.uCallbackMessage = WM_USER + 0x101;
+        self.registered = unsafe { SHAppBarMessage(ABM_NEW, &mut abd) } != 0;
+    }
+
+    pub fn unregister(&mut self) {
+        if self.registered {
+            let mut abd = self.abd();
+            unsafe { SHAppBarMessage(ABM_REMOVE, &mut abd) };
+            self.registered = false;
+        }
+    }
+
+    fn scale(&self) -> f64 {
+        let dpi = unsafe { GetDpiForWindow(h(self.hwnd)) };
+        if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }
+    }
+
+    pub fn monitor(&self) -> RECT {
+        unsafe {
+            let mon = MonitorFromWindow(h(self.hwnd), MONITOR_DEFAULTTOPRIMARY);
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = size_of::<MONITORINFO>() as u32;
+            GetMonitorInfoW(mon, &mut mi);
+            mi.rcMonitor
+        }
+    }
+
+    /// Reserve `reserve` CSS px of the screen edge and size the window `width` CSS px wide.
+    fn place(&mut self, reserve: i32, width: i32) {
+        let s = self.scale();
+        let reserve = (reserve as f64 * s).round() as i32;
+        let width = (width as f64 * s).round() as i32;
+        let mon = self.monitor();
+        self.last_monitor = (mon.left, mon.top, mon.right, mon.bottom);
+        let mut abd = self.abd();
+        abd.rc = RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.bottom };
+        let fix = |rc: &mut RECT, right: bool| {
+            if right { rc.left = rc.right - reserve } else { rc.right = rc.left + reserve }
+        };
+        fix(&mut abd.rc, self.right);
+        if self.registered {
+            unsafe {
+                SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+                fix(&mut abd.rc, self.right);
+                SHAppBarMessage(ABM_SETPOS, &mut abd);
+            }
+        }
+        let rc = abd.rc;
+        let left = if self.right { rc.right - width } else { rc.left };
+        unsafe {
+            SetWindowPos(h(self.hwnd), HWND_TOPMOST, left, rc.top, width, rc.bottom - rc.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: &str) -> Result<(), String> {
+        match mode {
+            "hidden" => {
+                self.unregister();
+                unsafe { ShowWindow(h(self.hwnd), SW_HIDE) };
+            }
+            "strip" | "peek" | "docked" => {
+                self.register();
+                let (reserve, width) = match mode {
+                    "strip" => (self.strip, self.strip),
+                    "peek" => (self.strip, self.open),
+                    _ => (self.open, self.open),
+                };
+                self.place(reserve, width);
+                if self.fullscreen_hidden {
+                    unsafe { ShowWindow(h(self.hwnd), SW_HIDE) };
+                }
+            }
+            other => return Err(format!("bad mode {other}")),
+        }
+        self.mode = mode.to_string();
+        Ok(())
+    }
+
+    /// Called every ~1.5 s: hide during fullscreen apps, re-dock after a resolution change.
+    /// Returns true when the mode had to be re-applied.
+    pub fn tick(&mut self) -> bool {
+        if self.mode == "hidden" {
+            return false;
+        }
+        let fs = foreground_is_fullscreen(self.hwnd);
+        if fs && !self.fullscreen_hidden {
+            self.fullscreen_hidden = true;
+            unsafe { ShowWindow(h(self.hwnd), SW_HIDE) };
+        } else if !fs && self.fullscreen_hidden {
+            self.fullscreen_hidden = false;
+            unsafe { ShowWindow(h(self.hwnd), SW_SHOWNOACTIVATE) };
+        }
+        let mon = self.monitor();
+        if (mon.left, mon.top, mon.right, mon.bottom) != self.last_monitor {
+            let m = self.mode.clone();
+            let _ = self.set_mode(&m);
+            return true;
+        }
+        false
+    }
+}
+
+pub fn foreground_is_fullscreen(own: isize) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() || fg as isize == own {
+            return false;
+        }
+        let mut buf = [0u16; 64];
+        let n = GetClassNameW(fg, buf.as_mut_ptr(), 64);
+        let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(fg, &mut r);
+        let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(mon, &mut mi);
+        let m = mi.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}

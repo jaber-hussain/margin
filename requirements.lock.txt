@@ -1,0 +1,16 @@
+﻿colorama==0.4.6
+iniconfig==2.3.1
+numpy==2.5.5
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0
+six==1.17.0
+typing_extensions==4.16.0
+Windows-Toasts==1.4.0
+winrt-runtime==4.2.1
+winrt-Windows.Data.Xml.Dom==4!10.0.28000.3231
+winrt-Windows.Foundation==4!10.0.28000.3231
+winrt-Windows.Foundation.Collections==4!10.0.28000.3231
+winrt-Windows.Storage.Streams==4!10.0.28000.3231
+winrt-Windows.UI.Notifications==4!10.0.28000.3231
