@@ -1,14 +1,22 @@
-//! Docks the pad to the screen edge as a Windows "app bar", so maximised windows make room for it.
+//! Places the pad on screen.
+//!
+//! Placement "top" (default): a small island at the top-centre that drops open as a card.
+//! Nothing is reserved, so other windows never move.
+//! Placement "right" / "left": docked to the screen edge as a Windows "app bar", so maximised
+//! windows make room for it.
 //!
 //! Modes:
-//!   strip   thin bar; its width is reserved on the screen edge
-//!   peek    pad open over other windows (only the strip stays reserved)
-//!   docked  pinned open; the full pad width is reserved
+//!   strip   collapsed: the island, or the thin edge bar (whose width is reserved)
+//!   peek    pad open over other windows
+//!   docked  pinned open (on an edge, the full pad width is reserved)
 //!   hidden  out of the way (also automatic while a fullscreen game/video is in front)
 
 use std::mem::size_of;
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Shell::{
@@ -25,6 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub struct Dock {
     hwnd: isize,
     right: bool,
+    pub top: bool,
     pub strip: i32,
     pub open: i32,
     pub mode: String,
@@ -33,6 +42,11 @@ pub struct Dock {
     fullscreen_ticks: u8,
     last_monitor: (i32, i32, i32, i32, i32, i32),
 }
+
+/// Island and drop-down card sizes (CSS px).
+const ISLAND_W: i32 = 240;
+const ISLAND_H: i32 = 30;
+const CARD_H: i32 = 720;
 
 /// Ticks (~1.5 s each) a window must stay fullscreen before the pad hides.
 /// Quick overlays (Alt+Tab, Win+Tab, Start) never last that long.
@@ -43,8 +57,8 @@ fn h(v: isize) -> HWND {
 }
 
 impl Dock {
-    pub fn new(hwnd: isize, side_right: bool, strip: i32, open: i32) -> Self {
-        Dock { hwnd, right: side_right, strip, open, mode: "strip".into(), registered: false, fullscreen_hidden: false, fullscreen_ticks: 0, last_monitor: (0, 0, 0, 0, 0, 0) }
+    pub fn new(hwnd: isize, placement: &str, strip: i32, open: i32) -> Self {
+        Dock { hwnd, right: placement != "left", top: placement != "left" && placement != "right", strip, open, mode: "strip".into(), registered: false, fullscreen_hidden: false, fullscreen_ticks: 0, last_monitor: (0, 0, 0, 0, 0, 0) }
     }
 
     fn abd(&self) -> APPBARDATA {
@@ -144,7 +158,65 @@ impl Dock {
         }
     }
 
+    /// "top", "right" or "left"; re-applies the current mode at the new place.
+    pub fn set_placement(&mut self, placement: &str) -> Result<(), String> {
+        if !matches!(placement, "top" | "right" | "left") {
+            return Err(format!("bad placement {placement}"));
+        }
+        self.unregister();
+        self.top = placement == "top";
+        self.right = placement != "left";
+        let m = if self.mode == "hidden" { "strip".to_string() } else { self.mode.clone() };
+        self.set_mode(&m)
+    }
+
+    fn corners(&self, round: bool) {
+        let pref = if round { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+        unsafe {
+            DwmSetWindowAttribute(
+                h(self.hwnd),
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &pref as *const _ as *const core::ffi::c_void,
+                size_of::<i32>() as u32,
+            );
+        }
+    }
+
+    /// Top placement: island (collapsed) or a card dropping down from the top centre (open).
+    fn place_top(&mut self, open: bool) {
+        self.unregister();
+        let s = self.scale();
+        let (mon, work) = self.monitor();
+        self.last_monitor = self.layout_key();
+        let cx = (mon.left + mon.right) / 2;
+        let (w, hgt, y) = if open {
+            let w = (self.open as f64 * s).round() as i32;
+            let max_h = work.bottom - work.top - (16.0 * s) as i32;
+            (w, ((CARD_H as f64 * s) as i32).min(max_h), work.top + (6.0 * s) as i32)
+        } else {
+            ((ISLAND_W as f64 * s).round() as i32, (ISLAND_H as f64 * s).round() as i32, work.top)
+        };
+        self.corners(open); // the island draws its own notch shape
+        unsafe {
+            SetWindowPos(h(self.hwnd), HWND_TOPMOST, cx - w / 2, y, w, hgt, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
+
     pub fn set_mode(&mut self, mode: &str) -> Result<(), String> {
+        if self.top && mode != "hidden" {
+            if !matches!(mode, "strip" | "peek" | "docked") {
+                return Err(format!("bad mode {mode}"));
+            }
+            self.place_top(mode != "strip");
+            if self.fullscreen_hidden {
+                unsafe { ShowWindow(h(self.hwnd), SW_HIDE) };
+            }
+            self.mode = mode.to_string();
+            return Ok(());
+        }
+        if !self.top {
+            self.corners(false);
+        }
         match mode {
             "hidden" => {
                 self.unregister();

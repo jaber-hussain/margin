@@ -18,6 +18,14 @@
 </head>
 <body data-mode="strip">
 
+<!-- ============ ISLAND (top placement, collapsed) ============ -->
+<aside id="island" aria-label="Margin" title="Open Margin">
+  <img class="i-logo" src="/icon.png" alt="">
+  <span class="i-text" id="i-text"></span>
+  <span class="i-badge hidden" id="i-alerts"></span>
+  <span class="i-chev" data-ic="down"></span>
+</aside>
+
 <!-- ============ STRIP (thin bar) ============ -->
 <aside id="strip" aria-label="Margin strip">
   <button class="s-logo" id="s-open" title="Open pad"><img src="/icon.png" alt="Margin"></button>
@@ -121,6 +129,13 @@
       <button data-theme-pref="dark" data-ic="moon">Dark</button>
     </div>
     <p class="muted tiny">System follows Windows (Settings → Personalization → Colors → app mode).</p>
+    <div class="field" style="margin-top:12px">Position
+      <div class="seg theme-seg" id="st-placement">
+        <button data-placement="top">Top island</button>
+        <button data-placement="right">Right edge</button>
+        <button data-placement="left">Left edge</button>
+      </div>
+    </div>
     <label class="row shell-only hidden"><input type="checkbox" id="st-autostart"> Start Margin with Windows</label>
 
     <h3 data-ic="phone">iPhone reminders</h3>

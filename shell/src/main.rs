@@ -35,6 +35,7 @@ struct Shell {
     data: PathBuf,
     core_exe: Option<PathBuf>,
     glass: bool,
+    dark: Mutex<bool>,
     port: u16,
     token: String,
     hotkey_label: Mutex<String>,
@@ -257,10 +258,34 @@ fn apply_mode(app: &AppHandle, mode: &str) -> Result<String, String> {
     if mode == "strip" || mode == "docked" {
         let _ = std::fs::write(mode_file(&s.data), mode);
     }
+    refresh_effects(app);
     if let Some(w) = pad(app) {
         let _ = w.eval(&format!("window.margin && margin.onMode({mode:?})"));
     }
     Ok(mode.to_string())
+}
+
+/// Frosted glass on the open pad and the side strip; the top island draws its own shape on a clear window.
+fn refresh_effects(app: &AppHandle) {
+    let s = app.state::<Shell>();
+    if !s.glass {
+        return;
+    }
+    let (island, mode) = {
+        let d = s.dock.lock().unwrap();
+        match d.as_ref() {
+            Some(d) => (d.top, d.mode.clone()),
+            None => return,
+        }
+    };
+    let dark = *s.dark.lock().unwrap();
+    if let Some(w) = pad(app) {
+        if island && mode == "strip" {
+            let _ = w.set_effects(None::<tauri::utils::config::WindowEffectsConfig>);
+        } else {
+            let _ = w.set_effects(glass_effect(dark));
+        }
+    }
 }
 
 fn current_mode(app: &AppHandle) -> String {
@@ -319,12 +344,24 @@ fn open_data(app: AppHandle) {
 /// The page tells us light/dark so the frosted-glass tint matches.
 #[tauri::command]
 fn set_theme(app: AppHandle, dark: bool) {
-    if !app.state::<Shell>().glass {
-        return;
+    *app.state::<Shell>().dark.lock().unwrap() = dark;
+    refresh_effects(&app);
+}
+
+/// "top", "right" or "left" (from Settings); the page saves it, we move the window.
+#[tauri::command]
+fn set_placement(app: AppHandle, placement: String) -> Result<String, String> {
+    {
+        let s = app.state::<Shell>();
+        let mut d = s.dock.lock().unwrap();
+        d.as_mut().ok_or("pad not ready")?.set_placement(&placement)?;
     }
+    refresh_effects(&app);
+    let m = current_mode(&app);
     if let Some(w) = pad(&app) {
-        let _ = w.set_effects(glass_effect(dark));
+        let _ = w.eval(&format!("window.margin && margin.onMode({m:?})"));
     }
+    Ok(placement)
 }
 
 fn glass_effect(dark: bool) -> tauri::utils::config::WindowEffectsConfig {
@@ -375,7 +412,8 @@ fn main() {
     let port = cfg.get("port").and_then(|v| v.as_u64()).unwrap_or(47821) as u16;
     let strip = cfg.get("strip_width").and_then(|v| v.as_i64()).unwrap_or(56) as i32;
     let open = cfg.get("open_width").and_then(|v| v.as_i64()).unwrap_or(380) as i32;
-    let right = cfg.get("side").and_then(|v| v.as_str()).unwrap_or("right") != "left";
+    let placement = cfg.get("placement").and_then(|v| v.as_str()).unwrap_or("top").to_string();
+    let theme = cfg.get("theme").and_then(|v| v.as_str()).unwrap_or("system").to_string();
     let glass = cfg.get("glass").and_then(|v| v.as_bool()).unwrap_or(true);
     let first_hotkey = cfg.get("hotkey").and_then(|v| v.as_str()).unwrap_or("ctrl+alt+space").to_string();
 
@@ -390,6 +428,7 @@ fn main() {
         core: Mutex::new(None),
         dock: Mutex::new(None),
         quitting: Mutex::new(false),
+        dark: Mutex::new(true),
     };
 
     let app = tauri::Builder::default()
@@ -405,7 +444,8 @@ fn main() {
         )
         .manage(shell)
         .invoke_handler(tauri::generate_handler![
-            set_mode, get_mode, focus_pad, open_data, quit_app, set_theme, get_autostart, set_autostart, app_info
+            set_mode, get_mode, focus_pad, open_data, quit_app, set_theme, set_placement, get_autostart, set_autostart,
+            app_info
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -433,6 +473,8 @@ fn main() {
             // 2. The pad window, docked to the screen edge.
             let mut builder = WebviewWindowBuilder::new(app, "pad", WebviewUrl::App("index.html".into()))
                 .title("Margin Pad")
+                .transparent(true)
+                .initialization_script(&format!("window.__MARGIN_THEME = {theme:?};"))
                 .decorations(false)
                 .always_on_top(true)
                 .skip_taskbar(true)
@@ -443,11 +485,11 @@ fn main() {
                 .focused(false);
             if glass {
                 // Windows acrylic: the pad blurs whatever is behind it (frosted glass).
-                builder = builder.transparent(true).effects(glass_effect(true));
+                builder = builder.effects(glass_effect(true));
             }
             let window = builder.build()?;
             let hwnd = window.hwnd()?.0 as isize;
-            let d = dock::Dock::new(hwnd, right, strip, open);
+            let d = dock::Dock::new(hwnd, &placement, strip, open);
             d.tool_window();
             *app.state::<Shell>().dock.lock().unwrap() = Some(d);
             let saved = std::fs::read_to_string(mode_file(&data)).unwrap_or_default();

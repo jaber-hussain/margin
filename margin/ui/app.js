@@ -87,9 +87,11 @@
 
   function render(force) {
     if (!S) return;
-    document.body.dataset.mode = S.mode;
+    // The window's mode comes from the Tauri shell (margin.onMode). In a plain browser (dev) show the open pad.
+    if (!TAURI) document.body.dataset.mode = "peek";
     renderClock();
     renderStrip();
+    renderIsland();
     renderAlerts();
     renderAISetup();
     renderBrief();
@@ -109,6 +111,20 @@
     $("h-time").textContent = clock(now);
     let h = now.getHours() % 12 || 12;
     $("s-clock").innerHTML = `${h}:${pad2(now.getMinutes())}<small>${now.toLocaleDateString(undefined, { weekday: "short" })} ${now.getDate()}</small>`;
+  }
+
+  function renderIsland() {
+    document.documentElement.dataset.placement = (S.settings && S.settings.placement) || "top";
+    const n = S.alerts.length;
+    $("i-alerts").textContent = n;
+    $("i-alerts").classList.toggle("hidden", n === 0);
+    const now = new Date();
+    const next = openTasks().filter((t) => t.remind_state === "pending" && t.remind_at && t.remind_at - now / 1000 < 86400)
+      .sort((a, b) => a.remind_at - b.remind_at)[0];
+    $("i-text").innerHTML = n ? `<b>${n} ringing</b> · ${esc(S.alerts[0].title)}`
+      : next ? `<b>${esc(clock(new Date(next.remind_at * 1000)))}</b> · ${esc(next.title)}`
+      : `${esc(clock(now))} · ${esc(now.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }))}`;
+    $("b-collapse").innerHTML = ic(document.documentElement.dataset.placement === "top" ? "up" : "collapse");
   }
 
   function renderStrip() {
@@ -622,6 +638,11 @@
   $("strip").addEventListener("click", () => { hoverOpened = false; setMode("peek"); });
 
   let hoverTimer;
+  $("island").addEventListener("mouseenter", () => {
+    hoverTimer = setTimeout(() => { hoverOpened = true; setMode("peek"); }, 280);
+  });
+  $("island").addEventListener("mouseleave", () => clearTimeout(hoverTimer));
+  $("island").addEventListener("click", () => { clearTimeout(hoverTimer); hoverOpened = false; focusPad(false); });
   $("strip").addEventListener("mouseenter", () => {
     hoverTimer = setTimeout(() => { hoverOpened = true; setMode("peek"); }, 650);
   });
@@ -804,6 +825,7 @@
     $("st-hide").checked = st.phone_hide_text;
     $("st-track").checked = st.tracking_enabled;
     $("st-ai").checked = st.ai_enabled;
+    document.querySelectorAll("#st-placement button").forEach((x) => x.classList.toggle("on", x.dataset.placement === (st.placement || "top")));
     if (document.activeElement !== $("st-ai-model")) $("st-ai-model").value = st.ai_model || "";
     const ai = S.ai;
     $("st-ai-status").textContent = !st.ai_enabled ? "Off" : ai.available
@@ -825,6 +847,15 @@
       $("st-version").textContent = `Margin ${info.version}${info.installed ? "" : " (running from source)"}`;
     } catch (e) { /* older shell */ }
   }
+  $("st-placement").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-placement]"); if (!b) return;
+    const placement = b.dataset.placement;
+    document.querySelectorAll("#st-placement button").forEach((x) => x.classList.toggle("on", x === b));
+    document.documentElement.dataset.placement = placement;
+    await api("POST", "/api/settings", { placement }).catch(() => {});
+    if (TAURI) { try { await TAURI.invoke("set_placement", { placement }); } catch (err) { toastMsg(String(err)); } }
+    refresh(true);
+  });
   $("st-autostart").addEventListener("change", async (e) => {
     try { e.target.checked = await TAURI.invoke("set_autostart", { on: e.target.checked }); toastMsg(e.target.checked ? "Starts with Windows" : "Won't start with Windows"); }
     catch (err) { toastMsg(String(err)); }
@@ -924,6 +955,8 @@
     };
   }
   listen();
+  // Pick up the window's current mode after (re)loading the page.
+  if (TAURI) TAURI.invoke("get_mode").then((m) => { document.body.dataset.mode = m; }).catch(() => {});
 
   refresh(true);
   // Re-measure note heights once fonts are in and whenever the pad changes width.
