@@ -416,11 +416,20 @@ class Margin(ModulesMixin):
     # ---------------------------------------------------------------- local AI
     def run_ai_worker(self) -> None:
         """Keeps AI status fresh and makes the morning brief once a day."""
+        misses = 0
         while not self.stopping.is_set():
             try:
-                self.ai_status = self.ai.status() if self.cfg.ai_enabled else {"available": False, "reason": "Turned off"}
+                st = self.ai.status() if self.cfg.ai_enabled else {"available": False, "reason": "Turned off"}
             except Exception as e:
-                self.ai_status = {"available": False, "reason": str(e)}
+                st = {"available": False, "reason": str(e)}
+            # A busy GPU can make one check time out; only report "not ready" after two misses in a row.
+            if st.get("available") or not self.cfg.ai_enabled:
+                misses = 0
+                self.ai_status = st
+            else:
+                misses += 1
+                if misses >= 2 or not self.ai_status.get("available"):
+                    self.ai_status = st
             try:
                 self._maybe_morning_brief()
             except Exception:
