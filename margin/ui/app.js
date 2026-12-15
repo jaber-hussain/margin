@@ -91,6 +91,7 @@
     renderClock();
     renderStrip();
     renderAlerts();
+    renderAISetup();
     renderBrief();
     const ae = document.activeElement;
     const editing = ae && ae.closest && ae.closest(".scroll") && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable);
@@ -143,6 +144,34 @@
     if (missed.length) html += `<div class="alert-group"><h4>While you were away <button data-act="ack-all">Clear all</button></h4>${missed.map(card).join("")}</div>`;
     setHTML($("alerts"), html);
   }
+
+  // ------------------------------------------------------- local AI setup
+  function aiSetupHTML(compact) {
+    const st = S.ai_setup || {};
+    if (st.running) {
+      const pct = st.progress != null ? Math.round(st.progress * 100) : null;
+      return `<div class="muted tiny">${esc(st.step)}${pct != null ? ` · ${pct}%` : ""}</div>
+        <div class="progress"><i style="width:${pct != null ? pct : 8}%"></i></div>`;
+    }
+    if (st.error) return `<div class="tiny" style="color:var(--red)">${esc(st.error)}</div><button class="small" data-aisetup="go">Try again</button>`;
+    return `${compact ? "" : '<p class="muted tiny">Installs Ollama (free) and a model that fits your GPU. Several GB, one time. Everything then runs on this PC.</p>'}
+      <div class="row gap"><button class="small primary" data-aisetup="go">${ic("sparkles")}Set up local AI</button>${compact ? '<button class="small ghost" data-aisetup="later">Not now</button>' : ""}</div>`;
+  }
+  function renderAISetup() {
+    const ai = S.ai || {};
+    const st = S.ai_setup || {};
+    const need = ai.enabled && !ai.available;
+    const hidden = localStorage.getItem("margin-ai-setup-later") === "1" && !st.running && !st.error;
+    setHTML($("aisetup"), need && !hidden ? `<div class="setup-card"><div class="h">${ic("sparkles")}Turn on the local AI</div>
+      <div class="muted tiny" style="margin-bottom:8px">It reads what you type, explains your day, writes briefs and proposals. Private, on your own GPU.</div>${aiSetupHTML(true)}</div>` : "");
+    const box = $("st-ai-setup");
+    if (box) setHTML(box, need || st.running ? aiSetupHTML(false) : "");
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-aisetup]"); if (!b) return;
+    if (b.dataset.aisetup === "later") { localStorage.setItem("margin-ai-setup-later", "1"); return renderAISetup(); }
+    try { S.ai_setup = await api("POST", "/api/ai/setup"); renderAISetup(); } catch (err) { toastMsg(err.message); }
+  });
 
   // ---------------------------------------------------------------- brief
   let briefBusy = false;
@@ -787,7 +816,20 @@
     const ps = S.phone_status;
     $("st-phone-status").textContent = !st.phone_enabled ? "Off" : ps.ok === true ? `Connected · ${ps.scheduled} scheduled` : ps.ok === false ? "Offline, will retry" : "";
   }
-  $("b-settings").addEventListener("click", () => { $("settings").classList.remove("hidden"); renderSettings(); loadProfile().catch(() => {}); });
+  async function loadShellInfo() {
+    if (!TAURI) return;
+    document.querySelectorAll(".shell-only").forEach((el) => el.classList.remove("hidden"));
+    try {
+      $("st-autostart").checked = await TAURI.invoke("get_autostart");
+      const info = await TAURI.invoke("app_info");
+      $("st-version").textContent = `Margin ${info.version}${info.installed ? "" : " (running from source)"}`;
+    } catch (e) { /* older shell */ }
+  }
+  $("st-autostart").addEventListener("change", async (e) => {
+    try { e.target.checked = await TAURI.invoke("set_autostart", { on: e.target.checked }); toastMsg(e.target.checked ? "Starts with Windows" : "Won't start with Windows"); }
+    catch (err) { toastMsg(String(err)); }
+  });
+  $("b-settings").addEventListener("click", () => { $("settings").classList.remove("hidden"); renderSettings(); loadProfile().catch(() => {}); loadShellInfo(); });
   $("b-settings-close").addEventListener("click", () => $("settings").classList.add("hidden"));
   $("st-phone").addEventListener("change", (e) => api("POST", "/api/settings", { phone_enabled: e.target.checked }).then(() => refresh()));
   $("st-hide").addEventListener("change", (e) => api("POST", "/api/settings", { phone_hide_text: e.target.checked }).then(() => refresh()));

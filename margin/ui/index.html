@@ -12,6 +12,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
+<link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/style.css">
 <script>window.MARGIN_TOKEN = "__MARGIN_TOKEN__";</script>
 </head>
@@ -19,7 +20,7 @@
 
 <!-- ============ STRIP (thin bar) ============ -->
 <aside id="strip" aria-label="Margin strip">
-  <button class="s-logo" id="s-open" title="Open pad">M</button>
+  <button class="s-logo" id="s-open" title="Open pad"><img src="/icon.png" alt="Margin"></button>
   <button class="s-btn" id="s-capture" title="Quick capture" data-ic="plus"></button>
   <div class="s-badge alert hidden" id="s-alerts" title="Reminders ringing"></div>
   <div class="s-stat" id="s-today" title="Due today"><span class="n">0</span><span class="l">today</span></div>
@@ -68,6 +69,7 @@
     </div>
   </section>
 
+  <section id="aisetup"></section>
   <section id="brief"></section>
   <section id="alerts"></section>
 
@@ -119,6 +121,7 @@
       <button data-theme-pref="dark" data-ic="moon">Dark</button>
     </div>
     <p class="muted tiny">System follows Windows (Settings → Personalization → Colors → app mode).</p>
+    <label class="row shell-only hidden"><input type="checkbox" id="st-autostart"> Start Margin with Windows</label>
 
     <h3 data-ic="phone">iPhone reminders</h3>
     <p class="muted">Your iPhone gets every reminder, even when this PC is off. Margin schedules each one on ntfy up to 3 days ahead.</p>
@@ -141,6 +144,7 @@
     <p class="muted">Runs on your GPU through Ollama. Nothing is sent to the internet. It reads what you type, explains your day, writes your morning brief and answers questions that start with <code>?</code>.</p>
     <label class="row"><input type="checkbox" id="st-ai"> Use local AI</label>
     <p class="muted tiny" id="st-ai-status"></p>
+    <div id="st-ai-setup"></div>
     <label class="field">Model (empty = best installed) <input id="st-ai-model" placeholder="qwen3.5:9b"></label>
     <div class="row gap">
       <button class="small" id="b-ai-model">Save model</button>
@@ -184,6 +188,7 @@
 
     <h3 data-ic="folder">Data</h3>
     <p class="muted tiny" id="st-data"></p>
+    <p class="muted tiny" id="st-version"></p>
     <button class="small" id="b-data">Open data folder</button>
   </div>
 </div>

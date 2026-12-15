@@ -13,6 +13,9 @@
     "allow-focus-pad",
     "allow-open-data",
     "allow-quit-app",
-    "allow-set-theme"
+    "allow-set-theme",
+    "allow-get-autostart",
+    "allow-set-autostart",
+    "allow-app-info"
   ]
 }

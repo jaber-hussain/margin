@@ -1,4 +1,4 @@
-"""Daily database backups to another drive, keeping the last N copies."""
+"""Daily database backups (ideally to another drive), keeping the last N copies."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ def backup_if_due(store: Store, backup_dir: str, keep: int = 30, force: bool = F
     today = date.today().isoformat()
     if not force and store.get_kv("last_backup_day") == today:
         return None
-    target_dir = Path(backup_dir)
+    target_dir = Path(backup_dir) if backup_dir else store.path.parent / "backups"
     try:
         dest = target_dir / f"margin-{today}.db"
         store.backup_to(dest)

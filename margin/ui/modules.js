@@ -4,7 +4,11 @@
   const M = window.M;
   const { api, esc, dur, ago, setHTML, toastMsg, showUndo } = M;
   const $ = (id) => document.getElementById(id);
-  const money = (n, cur) => `${cur || "USD"} ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 0 })}`;
+  const money = (n, cur) => {
+    const v = Number(n || 0);
+    const dec = Math.round(v * 100) % 100 ? 2 : 0;  // 46.50, but 1,200
+    return `${cur || "USD"} ${v.toLocaleString(undefined, { maximumFractionDigits: dec, minimumFractionDigits: dec })}`;
+  };
   const day = (ts) => new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   const copy = async (text, what = "Copied") => {
     try { await navigator.clipboard.writeText(text); toastMsg(what); } catch { toastMsg("Couldn't copy"); }

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEV = ROOT / "data-dev"
 DEV.mkdir(exist_ok=True)
 cfg_file = DEV / "config.json"
-cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else {}
+cfg = json.loads(cfg_file.read_text(encoding="utf-8-sig")) if cfg_file.exists() else {}
 cfg.update(phone_enabled=False, backup_dir=str(DEV / "backups"))
 cfg_file.write_text(json.dumps(cfg, indent=2))
 

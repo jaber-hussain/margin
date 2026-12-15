@@ -20,6 +20,7 @@ from . import activity, brain, crm
 from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
+from .ai_setup import Setup as AISetup
 from .backup import backup_if_due
 from .capture import guess
 from .config import DATA_DIR, Config, load_config
@@ -132,6 +133,7 @@ class Margin(ModulesMixin):
         self._ai_jobs: set[str] = set()
         self._last_warm = 0.0
         self.search_index = Index(store, self.ai)
+        self.ai_setup = AISetup(cfg.ai_url)
 
         def phone_factory():
             if self.cfg.phone_enabled and self.cfg.ntfy_topic:
@@ -208,6 +210,7 @@ class Margin(ModulesMixin):
             "data_dir": str(DATA_DIR),
             "activity": self._activity_status(),
             "ai": {**self.ai_status, "enabled": self.cfg.ai_enabled, "busy": sorted(self._ai_jobs)},
+            "ai_setup": self.ai_setup.status(),
             "brief": self._brief_today(),
             "followups": [{"id": c["id"], "name": c["name"], "company": c["company"], "stage": c["stage_label"],
                            "last_contact": c["last_contact"]} for c in crm.followups(self.store)],

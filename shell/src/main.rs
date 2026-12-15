@@ -1,8 +1,12 @@
 //! Margin's window shell (Tauri).
 //!
 //! It owns everything about the window: docking on the screen edge, tray icon, global shortcut,
-//! single instance. It starts the Python core (`python -m margin --headless`), which serves the pad
-//! page and does the real work (notes, reminders, timeline, local AI, phone push), and stops it on quit.
+//! single instance, start with Windows. It starts the Python core, which serves the pad page and does
+//! the real work (notes, reminders, timeline, local AI, phone push), and stops it on quit.
+//!
+//! Installed (Margin-Setup.exe): core = <install dir>/core/margin-core.exe, data = %APPDATA%\Margin
+//! (never inside the install folder, so updating or uninstalling can't touch your data)
+//! From source:                  core = .venv python -m margin,           data = <project>/data
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -28,6 +32,8 @@ const HOTKEYS: [&str; 4] = ["ctrl+alt+space", "ctrl+alt+m", "ctrl+shift+space", 
 
 struct Shell {
     root: PathBuf,
+    data: PathBuf,
+    core_exe: Option<PathBuf>,
     glass: bool,
     port: u16,
     token: String,
@@ -46,10 +52,28 @@ fn root_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-fn config(root: &PathBuf) -> serde_json::Value {
-    std::fs::read_to_string(root.join("data").join("config.json"))
+/// The packed core shipped by the installer, if this is an installed copy.
+fn installed_core() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let core = exe.parent()?.join("core").join("margin-core.exe");
+    core.exists().then_some(core)
+}
+
+fn data_dir(installed: bool, root: &PathBuf) -> PathBuf {
+    if let Ok(p) = std::env::var("MARGIN_DATA_DIR") {
+        return PathBuf::from(p);
+    }
+    if installed {
+        let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| root.clone());
+        return base.join("Margin");
+    }
+    root.join("data")
+}
+
+fn config(data: &PathBuf) -> serde_json::Value {
+    std::fs::read_to_string(data.join("config.json"))
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or(serde_json::json!({}))
 }
 
@@ -63,8 +87,36 @@ fn pad(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("pad")
 }
 
-fn mode_file(root: &PathBuf) -> PathBuf {
-    root.join("data").join("pad_mode.txt")
+fn mode_file(data: &PathBuf) -> PathBuf {
+    data.join("pad_mode.txt")
+}
+
+// ------------------------------------------------------ start with Windows
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+fn autostart_enabled() -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let Ok(exe) = std::env::current_exe() else { return false };
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(RUN_KEY)
+        .and_then(|k| k.get_value::<String, _>("Margin"))
+        .map(|v| v.trim_matches('"').eq_ignore_ascii_case(&exe.to_string_lossy()))
+        .unwrap_or(false)
+}
+
+fn set_autostart_value(on: bool) -> Result<(), String> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
+    if on {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        key.set_value("Margin", &format!("\"{}\"", exe.display())).map_err(|e| e.to_string())
+    } else {
+        match key.delete_value("Margin") {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
 }
 
 /// Accepts "ctrl+alt+space", "ctrl+alt+m", "alt+`" …
@@ -99,10 +151,22 @@ fn label(spec: &str) -> String {
 // --------------------------------------------------------------- the core
 fn start_core(app: &AppHandle) {
     let s = app.state::<Shell>();
-    let py = s.root.join(".venv").join("Scripts").join("pythonw.exe");
-    let child = Command::new(&py)
-        .args(["-m", "margin", "--headless", "--port", &s.port.to_string()])
-        .current_dir(&s.root)
+    let port = s.port.to_string();
+    let (py, mut cmd) = match &s.core_exe {
+        Some(core) => {
+            let mut c = Command::new(core);
+            c.args(["--headless", "--port", &port]).current_dir(core.parent().unwrap());
+            (core.clone(), c)
+        }
+        None => {
+            let py = s.root.join(".venv").join("Scripts").join("pythonw.exe");
+            let mut c = Command::new(&py);
+            c.args(["-m", "margin", "--headless", "--port", &port]).current_dir(&s.root);
+            (py, c)
+        }
+    };
+    let child = cmd
+        .env("MARGIN_DATA_DIR", &s.data)
         .env("MARGIN_TOKEN", &s.token)
         .env("MARGIN_PARENT_PID", std::process::id().to_string())
         .env("MARGIN_HOTKEY", s.hotkey_label.lock().unwrap().clone())
@@ -191,7 +255,7 @@ fn apply_mode(app: &AppHandle, mode: &str) -> Result<String, String> {
         d.set_mode(mode)?;
     }
     if mode == "strip" || mode == "docked" {
-        let _ = std::fs::write(mode_file(&s.root), mode);
+        let _ = std::fs::write(mode_file(&s.data), mode);
     }
     if let Some(w) = pad(app) {
         let _ = w.eval(&format!("window.margin && margin.onMode({mode:?})"));
@@ -248,7 +312,7 @@ fn focus_pad(app: AppHandle, capture: bool) {
 
 #[tauri::command]
 fn open_data(app: AppHandle) {
-    let dir = app.state::<Shell>().root.join("data");
+    let dir = app.state::<Shell>().data.clone();
     let _ = Command::new("explorer").arg(dir).spawn();
 }
 
@@ -269,6 +333,27 @@ fn glass_effect(dark: bool) -> tauri::utils::config::WindowEffectsConfig {
 }
 
 #[tauri::command]
+fn get_autostart() -> bool {
+    autostart_enabled()
+}
+
+#[tauri::command]
+fn set_autostart(on: bool) -> Result<bool, String> {
+    set_autostart_value(on)?;
+    Ok(autostart_enabled())
+}
+
+#[tauri::command]
+fn app_info(app: AppHandle) -> serde_json::Value {
+    let s = app.state::<Shell>();
+    serde_json::json!({
+        "version": app.package_info().version.to_string(),
+        "installed": s.core_exe.is_some(),
+        "data": s.data.display().to_string(),
+    })
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     quit(&app);
 }
@@ -276,7 +361,17 @@ fn quit_app(app: AppHandle) {
 // ------------------------------------------------------------------- main
 fn main() {
     let root = root_dir();
-    let cfg = config(&root);
+    let core_exe = installed_core();
+    let data = data_dir(core_exe.is_some(), &root);
+    let _ = std::fs::create_dir_all(&data);
+    let cfg = config(&data);
+    // An installed copy starts with Windows unless you turned that off.
+    let marker = data.join("autostart_decided");
+    if core_exe.is_some() && !marker.exists() {
+        if set_autostart_value(true).is_ok() {
+            let _ = std::fs::write(&marker, "on");
+        }
+    }
     let port = cfg.get("port").and_then(|v| v.as_u64()).unwrap_or(47821) as u16;
     let strip = cfg.get("strip_width").and_then(|v| v.as_i64()).unwrap_or(56) as i32;
     let open = cfg.get("open_width").and_then(|v| v.as_i64()).unwrap_or(380) as i32;
@@ -286,6 +381,8 @@ fn main() {
 
     let shell = Shell {
         root: root.clone(),
+        data: data.clone(),
+        core_exe,
         glass,
         port,
         token: new_token(),
@@ -307,7 +404,9 @@ fn main() {
                 .build(),
         )
         .manage(shell)
-        .invoke_handler(tauri::generate_handler![set_mode, get_mode, focus_pad, open_data, quit_app, set_theme])
+        .invoke_handler(tauri::generate_handler![
+            set_mode, get_mode, focus_pad, open_data, quit_app, set_theme, get_autostart, set_autostart, app_info
+        ])
         .setup(move |app| {
             let handle = app.handle().clone();
 
@@ -351,7 +450,7 @@ fn main() {
             let d = dock::Dock::new(hwnd, right, strip, open);
             d.tool_window();
             *app.state::<Shell>().dock.lock().unwrap() = Some(d);
-            let saved = std::fs::read_to_string(mode_file(&root)).unwrap_or_default();
+            let saved = std::fs::read_to_string(mode_file(&data)).unwrap_or_default();
             let _ = apply_mode(&handle, if saved.trim() == "docked" { "docked" } else { "strip" });
 
             // Alt+F4 must not kill the pad; quit from the tray.

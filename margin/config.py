@@ -1,19 +1,31 @@
-"""Paths and settings that live outside the database.
+r"""Paths and settings that live outside the database.
 
-Everything is kept under the project folder (not AppData) so it is easy to
-find, back up and inspect.
+Where your data lives:
+  * installed app (Margin-Setup.exe):  %APPDATA%\Margin   (the app itself lives in %LOCALAPPDATA%\Margin)
+  * running from source:               <project>/data
+  * MARGIN_DATA_DIR overrides both (the Tauri shell sets it)
 """
 
 from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 UI_DIR = Path(__file__).resolve().parent / "ui"
-DATA_DIR = Path(os.environ.get("MARGIN_DATA_DIR", ROOT / "data"))
+FROZEN = getattr(sys, "frozen", False)  # packed into margin-core.exe
+
+
+def _default_data_dir() -> Path:
+    if FROZEN:
+        return Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "Margin"
+    return ROOT / "data"
+
+
+DATA_DIR = Path(os.environ.get("MARGIN_DATA_DIR") or _default_data_dir())
 CONFIG_FILE = DATA_DIR / "config.json"
 
 
@@ -27,7 +39,7 @@ class Config:
     side: str = "right"  # "right" or "left"
     theme: str = "system"  # "system", "light" or "dark"
     glass: bool = True   # frosted-glass (acrylic) window; set false if it looks wrong on your PC
-    backup_dir: str = r"E:\MarginBackups"
+    backup_dir: str = ""  # empty = <data folder>/backups; set another drive for real safety
     backup_keep: int = 30
     # Phone push (ntfy). Topic is generated on first run.
     ntfy_server: str = "https://ntfy.sh"
@@ -57,7 +69,7 @@ def load_config() -> Config:
     cfg = Config()
     if CONFIG_FILE.exists():
         try:
-            raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))  # tolerate a BOM from Notepad/PowerShell
             for k, v in raw.items():
                 if hasattr(cfg, k):
                     setattr(cfg, k, v)

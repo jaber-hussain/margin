@@ -169,6 +169,8 @@ svg.i.sm { width: 13px; height: 13px; vertical-align: -2px; }
   color: var(--accent-ink); font: 700 14px var(--display);
   box-shadow: 0 4px 14px rgba(245,181,68,.25), inset 0 1px 0 rgba(255,255,255,.4);
 }
+.s-logo { padding: 0; background: none; box-shadow: none; }
+.s-logo img { width: 30px; height: 30px; display: block; border-radius: 8px; box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent); }
 .s-btn {
   width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--line);
   background: var(--surface); color: var(--text-2); display: grid; place-items: center; padding: 0;
@@ -421,6 +423,12 @@ body[data-mode="docked"] #b-pin { color: var(--accent); background: var(--accent
 .theme-seg { display: inline-flex; margin: 4px 0 6px; }
 .theme-seg button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 12px; }
 .theme-seg svg.i { width: 13px; height: 13px; }
+
+.setup-card { margin: 0 12px 12px; padding: 12px 14px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); }
+.setup-card .h { font: 600 13px var(--display); display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.setup-card .h svg { color: var(--accent); }
+.progress { height: 4px; background: var(--surface-2); border-radius: 3px; overflow: hidden; margin: 8px 0 4px; }
+.progress i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s var(--ease); }
 
 /* ---------- snackbar ---------- */
 .snack {

@@ -74,6 +74,8 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", "/api/brief/dismiss", lambda body: app.brief_dismiss())
     add("POST", "/api/ai/unload", lambda body: app.ai_unload())
     add("POST", "/api/ai/warm", lambda body: app.ai_warm())
+    add("GET", "/api/ai/setup", lambda body: app.ai_setup.status())
+    add("POST", "/api/ai/setup", lambda body: app.ai_setup.start())
 
     # client hunt
     add("GET", "/api/clients", lambda body: app.clients_overview())
