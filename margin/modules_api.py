@@ -255,7 +255,15 @@ class ModulesMixin:
         if body.get("status") == "paid":
             body.pop("status")
             crm.mark_paid(self.store, iid)
-        return self.store.update("invoices", iid, body)
+        elif body.get("status") in ("draft", "sent") and self.store.get("invoices", iid)["status"] == "paid":
+            crm.unmark_paid(self.store, iid)
+        inv = self.store.update("invoices", iid, body)
+        self.changed()
+        return inv
+
+    def invoice_delete(self, iid: int, undo: bool = False) -> None:
+        crm.delete_invoice(self.store, iid, undo)
+        self.changed()
 
     def invoice_open(self, iid: int) -> dict:
         inv = self.store.get("invoices", iid)

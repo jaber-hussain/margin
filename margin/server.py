@@ -104,7 +104,8 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", "/api/profile", lambda body: app.profile_save(body))
     add("POST", "/api/invoices", lambda body: app.invoice_create(body))
     add("PATCH", r"/api/invoices/(\d+)", lambda body, iid: app.invoice_update(int(iid), body))
-    add("DELETE", r"/api/invoices/(\d+)", lambda body, iid: app.store.soft_delete("invoices", int(iid)))
+    add("DELETE", r"/api/invoices/(\d+)", lambda body, iid: app.invoice_delete(int(iid)))
+    add("POST", r"/api/invoices/(\d+)/restore", lambda body, iid: app.invoice_delete(int(iid), undo=True))
     add("POST", r"/api/invoices/(\d+)/open", lambda body, iid: app.invoice_open(int(iid)))
 
     # toolkit

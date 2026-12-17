@@ -611,3 +611,7 @@ button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1p
 .card.ms .m .small { padding: 1px 8px; }
 .inline-in { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 7px; padding: 3px 8px; font: inherit; font-size: 12px; min-width: 0; }
 .field.hidden { display: none; }
+.ev.pay { display: flex; align-items: flex-start; gap: 8px; }
+.ev.pay > div { flex: 1; min-width: 0; }
+.ev.pay > button { opacity: .45; }
+.ev.pay:hover > button { opacity: 1; }

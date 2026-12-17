@@ -235,13 +235,38 @@ def recompute_total(store: Store, inv_id: int, lines: list[dict]) -> dict:
 
 def mark_paid(store: Store, inv_id: int) -> dict:
     inv = store.get("invoices", inv_id)
+    if inv["status"] == "paid":
+        return inv  # pressing Paid twice must not record the money twice
     store.update("invoices", inv_id, {"status": "paid", "paid_at": now_ts()})
     store.x("UPDATE milestones SET status='paid', paid_at=?, updated_at=? WHERE invoice_id=? AND status<>'paid'",
             (now_ts(), now_ts(), inv_id))
-    store.insert("payments", {"client_id": inv["client_id"], "invoice_id": inv_id, "ts": now_ts(),
-                              "amount": inv["total"], "currency": inv["currency"], "note": f"Invoice {inv['number']}"})
-    add_event(store, inv["client_id"], "payment", f"Paid {inv['currency']} {inv['total']:.2f} ({inv['number']})")
+    if (inv["total"] or 0) > 0:  # an empty invoice is not money received
+        store.insert("payments", {"client_id": inv["client_id"], "invoice_id": inv_id, "ts": now_ts(),
+                                  "amount": inv["total"], "currency": inv["currency"], "note": f"Invoice {inv['number']}"})
+        add_event(store, inv["client_id"], "payment", f"Paid {inv['currency']} {inv['total']:.2f} ({inv['number']})")
     return store.get("invoices", inv_id)
+
+
+def unmark_paid(store: Store, inv_id: int) -> None:
+    """Invoice moved back from Paid (to Draft or Sent): its payment is taken back out of earnings."""
+    # the payment was created by marking it paid, so it goes for good (marking it paid again makes a new one)
+    store.x("DELETE FROM payments WHERE invoice_id=?", (inv_id,))
+    store.x("UPDATE milestones SET status='invoiced', paid_at=NULL, updated_at=? WHERE invoice_id=? AND status='paid'",
+            (now_ts(), inv_id))
+    store.update("invoices", inv_id, {"paid_at": None})
+
+
+def delete_invoice(store: Store, inv_id: int, undo: bool = False) -> None:
+    """Deleting an invoice also removes the payment recorded for it; undo brings both back."""
+    inv = store.get("invoices", inv_id)
+    if not inv:
+        return
+    stamp = inv["deleted_at"] if undo else now_ts()
+    store.soft_delete("invoices", inv_id, undo)
+    if undo:
+        store.x("UPDATE payments SET deleted_at=NULL WHERE invoice_id=? AND deleted_at=?", (inv_id, stamp))
+    else:
+        store.x("UPDATE payments SET deleted_at=? WHERE invoice_id=? AND deleted_at IS NULL", (stamp, inv_id))
 
 
 def earnings(store: Store, months: int = 6) -> dict:

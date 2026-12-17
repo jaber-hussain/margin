@@ -90,3 +90,41 @@ def test_platform_payment_and_target_flag():
     assert p["amount"] == 180 and p["fee"] == 20
     assert billing.summary(s, c, target_rate=25)["below_target"] is True
     assert crm.earnings(s)["fees_month"] == 20
+
+
+def _invoice(s, c, total):
+    lines = json.dumps([{"desc": "Work", "qty": 1, "rate": total}])
+    return s.insert("invoices", {"client_id": c["id"], "number": crm.next_invoice_number(s), "issued_at": 1, "due_at": 2,
+                                 "status": "sent", "currency": "USD", "lines": lines, "total": total, "notes": ""})
+
+
+def live_payments(s):
+    return s.q("SELECT * FROM payments WHERE deleted_at IS NULL")
+
+
+def test_empty_invoice_paid_records_no_payment_and_paid_twice_counts_once():
+    s = Store(":memory:")
+    c = client(s)
+    crm.mark_paid(s, _invoice(s, c, 0)["id"])
+    assert live_payments(s) == []
+    inv = _invoice(s, c, 750)
+    crm.mark_paid(s, inv["id"])
+    crm.mark_paid(s, inv["id"])
+    assert [p["amount"] for p in live_payments(s)] == [750]
+
+
+def test_unpaid_again_and_deleted_invoice_take_their_payment_with_them():
+    s = Store(":memory:")
+    c = client(s, billing="fixed", value=800)
+    m = billing.add_milestone(s, c["id"], "Deposit", 400)
+    inv = billing.invoice_milestone(s, m["id"])
+    crm.mark_paid(s, inv["id"])
+    assert len(live_payments(s)) == 1 and s.get("milestones", m["id"])["status"] == "paid"
+    crm.unmark_paid(s, inv["id"])
+    assert live_payments(s) == [] and s.get("milestones", m["id"])["status"] == "invoiced"
+    s.update("invoices", inv["id"], {"status": "sent"})
+    crm.mark_paid(s, inv["id"])
+    crm.delete_invoice(s, inv["id"])
+    assert live_payments(s) == []
+    crm.delete_invoice(s, inv["id"], undo=True)
+    assert [p["amount"] for p in live_payments(s)] == [400]

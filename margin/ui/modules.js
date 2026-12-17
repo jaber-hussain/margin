@@ -321,7 +321,8 @@
     html += d.invoices.length ? d.invoices.map((i) => `<div class="card" data-m="inv" data-id="${i.id}"><div class="t"><span>${esc(i.number)} · ${esc(i.client_company || i.client_name)}</span><span class="stage-chip ${i.status === "paid" ? "won" : i.status === "sent" ? "proposal" : ""}">${esc(i.status)}</span></div>
       <div class="m"><span>${money(i.total, i.currency)}</span><span class="${i.status === "sent" && i.due_at < Date.now() / 1000 ? "late" : ""}">due ${day(i.due_at)}</span></div></div>`).join("") : '<div class="muted">No invoices yet.</div>';
     html += `</div><div class="group"><h4>Payments <button class="small ghost" data-m="payment" style="float:right">${ic("plus")}Payment</button></h4>`;
-    html += d.payments.length ? d.payments.map((p) => `<div class="ev"><b>${money(p.amount, p.currency)}</b> <span class="k">${day(p.ts)}${p.client_name ? " · " + esc(p.client_name) : ""}</span><br>${esc(p.note)}</div>`).join("") : '<div class="muted">No payments yet.</div>';
+    html += d.payments.length ? d.payments.map((p) => `<div class="ev pay"><div><b>${money(p.amount, p.currency)}</b> <span class="k">${day(p.ts)}${p.client_name ? " · " + esc(p.client_name) : ""}</span><br>${esc(p.note)}${p.fee ? ` <span class="muted">(${money(p.fee, p.currency)} fee)</span>` : ""}</div>
+      <button class="small ghost" data-m="pay-del" data-id="${p.id}" title="Delete payment">${ic("x", "sm")}</button></div>`).join("") : '<div class="muted">No payments yet.</div>';
     html += `</div><p class="muted tiny">Your name, address and payment details for invoices are in Settings · My business.</p>`;
     setHTML($("v-money"), html);
   }
@@ -349,6 +350,11 @@
       catch (err) { return toastMsg(err.message); }
     }
     if (a === "inv") return openInvoice(Number(b.dataset.id));
+    if (a === "pay-del") {
+      const pid = b.dataset.id;
+      await api("DELETE", `/api/t/payments/${pid}`); loadDesk();
+      return showUndo("Payment deleted", () => api("POST", `/api/t/payments/${pid}/restore`).then(loadDesk));
+    }
     if (a === "payment") {
       return form("Payment received", [
         { key: "client_id", label: "From", type: "select", options: [["", "—"], ...D.data.clients.map((c) => [c.id, c.name])] },
@@ -396,7 +402,10 @@
       if (a === "save") { await save(); return toastMsg("Invoice saved"); }
       if (a === "status") { await save({ status: b.dataset.s }); toastMsg(b.dataset.s === "paid" ? "Marked paid, payment recorded" : "Status: " + b.dataset.s); return openInvoice(id); }
       if (a === "open") { await save(); const r = await api("POST", `/api/invoices/${id}/open`); return toastMsg("Opened " + r.path.split("\\").pop()); }
-      if (a === "del") { await api("DELETE", `/api/invoices/${id}`); closeSheet(); loadDesk(); return toastMsg("Invoice deleted"); }
+      if (a === "del") {
+        await api("DELETE", `/api/invoices/${id}`); closeSheet(); loadDesk();
+        return showUndo("Invoice deleted", () => api("POST", `/api/invoices/${id}/restore`).then(loadDesk));
+      }
     };
   }
   M.openInvoice = openInvoice;
