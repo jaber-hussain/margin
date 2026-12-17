@@ -236,6 +236,8 @@ def recompute_total(store: Store, inv_id: int, lines: list[dict]) -> dict:
 def mark_paid(store: Store, inv_id: int) -> dict:
     inv = store.get("invoices", inv_id)
     store.update("invoices", inv_id, {"status": "paid", "paid_at": now_ts()})
+    store.x("UPDATE milestones SET status='paid', paid_at=?, updated_at=? WHERE invoice_id=? AND status<>'paid'",
+            (now_ts(), now_ts(), inv_id))
     store.insert("payments", {"client_id": inv["client_id"], "invoice_id": inv_id, "ts": now_ts(),
                               "amount": inv["total"], "currency": inv["currency"], "note": f"Invoice {inv['number']}"})
     add_event(store, inv["client_id"], "payment", f"Paid {inv['currency']} {inv['total']:.2f} ({inv['number']})")
@@ -260,7 +262,9 @@ def earnings(store: Store, months: int = 6) -> dict:
         "SELECT COALESCE(SUM(total),0) AS t, COUNT(*) AS n FROM invoices WHERE deleted_at IS NULL AND status='sent'")
     overdue = store.one(
         "SELECT COUNT(*) AS n FROM invoices WHERE deleted_at IS NULL AND status='sent' AND due_at<?", (now_ts(),))["n"]
-    return {"months": buckets, "this_month": buckets[-1]["total"], "last_month": buckets[-2]["total"] if months > 1 else 0,
+    ms = int(datetime.combine(today, datetime.min.time()).astimezone().timestamp())
+    fees = store.one("SELECT COALESCE(SUM(fee),0) AS t FROM payments WHERE deleted_at IS NULL AND ts>=?", (ms,))["t"]
+    return {"fees_month": round(fees, 2), "months": buckets, "this_month": buckets[-1]["total"], "last_month": buckets[-2]["total"] if months > 1 else 0,
             "outstanding": round(outstanding["t"], 2), "outstanding_count": outstanding["n"], "overdue": overdue}
 
 

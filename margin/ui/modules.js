@@ -36,7 +36,7 @@
         return `<option value="${esc(val)}" ${String(val) === String(v) ? "selected" : ""}>${esc(lab)}</option>`;
       }).join("")}</select>`;
       else input = `<input data-k="${x.key}" type="${x.type === "number" ? "number" : "text"}" ${x.type === "number" ? 'step="any"' : ""} value="${esc(v)}" placeholder="${esc(x.placeholder || "")}">`;
-      return `<label class="field">${esc(x.label)}${input}${x.hint ? `<span class="muted tiny">${esc(x.hint)}</span>` : ""}</label>`;
+      return `<label class="field" data-fk="${x.key}">${esc(x.label)}${input}${x.hint ? `<span class="muted tiny">${esc(x.hint)}</span>` : ""}</label>`;
     }).join("");
     const body = openSheet(title, `<div class="form">${f}</div>
       <div class="row gap"><button class="small primary" data-f="save">${esc(saveLabel)}</button>${onDelete ? '<button class="small ghost" data-f="del">Delete</button>' : ""}</div>${extra}`);
@@ -49,6 +49,13 @@
       try { await onSave(out); } catch (e) { toastMsg(e.message); }
     });
     if (onDelete) body.querySelector('[data-f="del"]').addEventListener("click", onDelete);
+    if (fields.some((x) => x.show)) {
+      const sync = () => {
+        const cur = {}; body.querySelectorAll("[data-k]").forEach((el) => { cur[el.dataset.k] = el.value; });
+        fields.forEach((x) => { if (x.show) body.querySelector(`[data-fk="${x.key}"]`).classList.toggle("hidden", !x.show(cur)); });
+      };
+      body.addEventListener("change", sync); sync();
+    }
     const first = body.querySelector("[data-k]"); if (first) first.focus();
     return body;
   }
@@ -64,6 +71,7 @@
   function clientCard(c) {
     const meta = [];
     if (c.value) meta.push(money(c.value, c.currency));
+    if (c.stage === "won" && c.billing_label) meta.push(esc(c.billing_label));
     if (c.stage === "won" && c.hours_week) meta.push(`${dur(c.hours_week)} this week`);
     meta.push(`${c.source}`);
     if (c.needs_followup) meta.push(`<span class="warn">follow up · ${esc(ago(c.last_contact))}</span>`);
@@ -106,7 +114,7 @@
     if (b) {
       const a = b.dataset.c;
       if (a === "view") { C.view = b.dataset.v; return renderClients(); }
-      if (a === "new") return editClient({ stage: "found", source: "upwork", currency: (M.state().profile_currency || "USD") });
+      if (a === "new") return editClient({ stage: "found", source: "upwork", billing: "upwork_hourly", fee_pct: 10, currency: (M.state().profile_currency || "USD") });
       if (a === "sug-add") {
         const s = C.data.suggestions.find((x) => x.key === b.dataset.key);
         const c = await api("POST", "/api/leads/add", s);
@@ -124,9 +132,21 @@
     { key: "contact", label: "Contact (email, phone, profile link)" },
     { key: "source", label: "Source", type: "select", options: (C.data && C.data.sources) || ["upwork", "linkedin", "fiverr", "referral", "email", "other"] },
     { key: "stage", label: "Stage", type: "select", options: ((C.data && C.data.stages) || []).map((s) => [s.key, s.label]) },
-    { key: "value", label: "Budget / deal value", type: "number" },
+    { key: "billing", label: "How they pay", type: "select", options: (C.data && C.data.billing_types) || [["hourly", "Hourly (direct)"]],
+      hint: "Upwork bills hourly and fixed-price contracts itself. Margin then only tracks your time, payouts and fees." },
+    { key: "value", label: "Budget / deal value", type: "number", show: (v) => ["fixed", "upwork_fixed"].includes(v.billing) || v.stage !== "won",
+      hint: "For a fixed project: the full budget. Split it into milestones on the client page (e.g. 50% upfront, 50% on delivery)." },
+    { key: "monthly_amount", label: "Monthly amount", type: "number", show: (v) => v.billing === "monthly" },
+    { key: "billing_day", label: "Bill on day of the month", type: "number", default: 1, show: (v) => v.billing === "monthly",
+      hint: "Margin reminds you on this day to send the month's invoice." },
+    { key: "included_hours", label: "Hours included per month (0 = no cap)", type: "number", show: (v) => v.billing === "monthly",
+      hint: "Hours over this are added to the invoice at the hourly rate below." },
+    { key: "rate", label: "Hourly rate", type: "number", show: (v) => ["hourly", "upwork_hourly", "monthly"].includes(v.billing) },
+    { key: "weekly_limit", label: "Weekly hour limit (0 = none)", type: "number", show: (v) => v.billing === "upwork_hourly",
+      hint: "Hours over the contract's weekly limit aren't billed by Upwork." },
+    { key: "fee_pct", label: "Platform fee %", type: "number", show: (v) => v.billing.startsWith("upwork"),
+      hint: "Upwork's fee for this contract (0–15%, shown on the contract). Margin counts earnings after it." },
     { key: "currency", label: "Currency", default: "USD" },
-    { key: "rate", label: "Hourly rate (for invoices)", type: "number" },
     { key: "match", label: "Words that identify this client's work", hint: "Comma separated, e.g. clinic-bot, ClinicCo. Window titles containing them count as hours for this client." },
     { key: "notes", label: "What they need / job post (paste it, the AI uses it for proposals)", type: "textarea", rows: 6 },
   ];
@@ -163,8 +183,7 @@
       ${ai ? `<div class="row gap" style="margin-top:8px"><button class="small primary" data-x="proposal">${ic("sparkles")}Draft proposal</button><button class="small" data-x="followup">${ic("sparkles")}Draft follow-up</button>
         <input id="cl-extra" placeholder="Extra instructions (optional)" style="flex:1;min-width:120px;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:7px;padding:3px 8px;font:inherit;font-size:12px"></div>` : ""}
       <div id="cl-ai"></div>
-      ${c.stage === "won" ? `<div class="group" style="margin-top:12px"><h4>Hours this month: ${dur(d.hours_month)}${c.rate ? ` · ≈ ${money(d.hours_month / 3600 * c.rate, c.currency)}` : ""}</h4>
-        ${c.match ? `<div class="muted tiny">Counting windows with: ${esc(c.match)}</div>` : `<div class="muted tiny">Set "words that identify this client's work" (Edit) to count hours automatically.</div>`}</div>` : ""}
+      ${c.stage === "won" ? billingPanel(c, d.billing) : ""}
       ${d.invoices.length ? `<div class="group"><h4>Invoices</h4>${d.invoices.map((i) => `<div class="card" data-x="inv" data-id="${i.id}"><div class="t"><span>${esc(i.number)}</span><span class="stage-chip">${esc(i.status)}</span></div><div class="m">${money(i.total, i.currency)} · due ${day(i.due_at)}</div></div>`).join("")}</div>` : ""}
       ${d.tasks.length ? `<div class="group"><h4>Tasks</h4>${d.tasks.map((t) => `<div class="ev">${t.done_at ? "Done · " : ""}${esc(t.title)} ${t.due_at ? `<span class="k">${esc(M.whenLabel(t.due_at))}</span>` : ""}</div>`).join("")}</div>` : ""}
       ${c.notes ? `<div class="group"><h4>Need / job post</h4><div class="out" style="max-height:160px">${esc(c.notes)}</div></div>` : ""}
@@ -176,6 +195,26 @@
       if (x === "stage") { await api("PATCH", `/api/clients/${id}`, { stage: b.dataset.s }); loadClients(); return openClient(id); }
       if (x === "edit") return editClient(c);
       if (x === "inv") return M.openInvoice(Number(b.dataset.id));
+      const again = () => { loadClients(); M.refresh(true); return openClient(id); };
+      try {
+        if (x === "retainer") { const inv = await api("POST", `/api/clients/${id}/retainer-invoice`); return M.openInvoice(inv.id); }
+        if (x === "hours-invoice") { const inv = await api("POST", "/api/invoices", { client_id: id, period: "month" }); return M.openInvoice(inv.id); }
+        if (x === "ms-add") {
+          const t = $("ms-title").value.trim(), a = $("ms-amount").value;
+          if (!t || !a) return toastMsg("Give the milestone a name and an amount");
+          await api("POST", `/api/clients/${id}/milestones`, { title: t, amount: Number(a) }); return again();
+        }
+        if (x === "ms") { await api("POST", `/api/milestones/${b.dataset.id}/status`, { status: b.dataset.s }); if (b.dataset.s === "paid") toastMsg("Paid · added to earnings"); return again(); }
+        if (x === "ms-inv") { const inv = await api("POST", `/api/milestones/${b.dataset.id}/invoice`); return M.openInvoice(inv.id); }
+        if (x === "ms-del") { await api("DELETE", `/api/milestones/${b.dataset.id}`); return again(); }
+        if (x === "pay") {
+          $("cl-pay").innerHTML = `<div class="row gap" style="margin-top:6px"><input id="pay-amt" type="number" step="any" class="inline-in" style="width:110px" placeholder="${c.fee_pct ? "Client paid" : "Amount"}">
+            <input id="pay-note" class="inline-in" style="flex:1" placeholder="Note (e.g. week of 14 Dec)"><button class="small primary" data-x="pay-save">Save</button></div>
+            ${c.fee_pct ? `<div class="muted tiny">Enter what the client paid; Margin takes off the ${c.fee_pct}% fee.</div>` : ""}`;
+          return $("pay-amt").focus();
+        }
+        if (x === "pay-save") { await api("POST", `/api/clients/${id}/payment`, { gross: $("pay-amt").value, note: $("pay-note").value }); toastMsg("Payment saved"); return again(); }
+      } catch (err) { return toastMsg(err.message); }
       if (x === "log") return showLogForm(id, b.dataset.k);
       if (x === "proposal" || x === "followup") {
         const out = $("cl-ai");
@@ -195,6 +234,40 @@
       }
     };
   }
+  const MS_NEXT = { planned: "funded", funded: "submitted", submitted: "paid" };
+  const MS_LABEL = { planned: "Planned", funded: "Funded", submitted: "Submitted", invoiced: "Invoiced", paid: "Paid" };
+  function billingPanel(c, b) {
+    const cur = b.currency;
+    const rate = b.effective_rate != null
+      ? `<span class="${b.below_target ? "warn" : ""}">${money(b.effective_rate, cur)}/h effective${b.below_target ? " · below your target" : ""}</span>` : "";
+    let actions = "";
+    if (b.can_invoice_month) actions += b.invoiced_this_month ? "" : `<button class="small primary" data-x="retainer">Invoice this month</button>`;
+    if (b.can_invoice_hours) actions += `<button class="small primary" data-x="hours-invoice">Invoice this month's hours</button>`;
+    actions += `<button class="small" data-x="pay">${b.platform ? "Log Upwork payment" : "Log payment"}</button>`;
+    let ms = "";
+    if (b.uses_milestones) {
+      ms = `<div class="group"><h4>Milestones</h4>${b.milestones.map((m) => {
+        let btn = "";
+        if (m.status !== "paid") {
+          if (c.billing === "upwork_fixed") btn = `<button class="small" data-x="ms" data-id="${m.id}" data-s="${MS_NEXT[m.status]}">Mark ${MS_LABEL[MS_NEXT[m.status]].toLowerCase()}</button>`;
+          else if (m.status === "planned") btn = `<button class="small" data-x="ms-inv" data-id="${m.id}">Invoice</button><button class="small ghost" data-x="ms" data-id="${m.id}" data-s="paid">Paid</button>`;
+          else btn = `<button class="small" data-x="ms" data-id="${m.id}" data-s="paid">Mark paid</button>`;
+        }
+        return `<div class="card ms"><div class="t"><span>${esc(m.title)}</span><span class="stage-chip ${m.status === "paid" ? "won" : m.status === "submitted" || m.status === "invoiced" ? "proposal" : m.status === "funded" ? "messaged" : ""}">${MS_LABEL[m.status]}</span></div>
+          <div class="m"><span>${money(m.amount, cur)}</span>${m.paid_at ? `<span>paid ${day(m.paid_at)}</span>` : ""}<span style="flex:1"></span>${btn}${m.status === "planned" ? `<button class="small ghost" data-x="ms-del" data-id="${m.id}">${ic("x", "sm")}</button>` : ""}</div></div>`;
+      }).join("") || '<div class="muted tiny">No milestones yet.</div>'}
+        <div class="row gap" style="margin-top:6px"><input id="ms-title" placeholder="${c.billing === "fixed" ? "e.g. 50% deposit" : "e.g. Working prototype"}" class="inline-in" style="flex:1">
+        <input id="ms-amount" type="number" step="any" placeholder="Amount" class="inline-in" style="width:90px"><button class="small" data-x="ms-add">${ic("plus")}Add</button></div>
+        ${c.billing === "upwork_fixed" ? '<div class="muted tiny">Upwork: client funds a milestone, you submit work, it is paid on approval or automatically after 14 days.</div>' : ""}</div>`;
+    }
+    const exp = b.expected.length ? `<div class="muted tiny" style="margin-top:4px">${b.expected.map((e) => `Expected ${money(e.amount, cur)}${e.gross !== e.amount ? ` (after fee)` : ""}${e.when ? ` around ${day(e.when)}` : ""} · ${esc(e.label)}`).join("<br>")}</div>` : "";
+    return `<div class="group" style="margin-top:12px"><h4>${esc(b.label)}</h4>
+      <div class="bill"><div class="t">${esc(b.headline)}</div><div class="m">${esc(b.detail)}</div>
+      <div class="m">${rate}${b.paid_total ? `<span>${money(b.paid_total, cur)} received in total</span>` : ""}</div>${exp}</div>
+      ${c.match ? `<div class="muted tiny">Counting windows with: ${esc(c.match)}</div>` : `<div class="muted tiny warn">Set "words that identify this client's work" (Edit) so Margin counts your hours.</div>`}
+      <div class="row gap" style="margin-top:6px">${actions}</div><div id="cl-pay"></div></div>${ms}`;
+  }
+
   function showLogForm(id, kind) {
     const label = { message: "What did you send?", reply: "What did they say?", call: "Call notes", proposal: "Proposal summary", note: "Note" }[kind];
     const follow = kind !== "note" && kind !== "reply";
@@ -221,17 +294,29 @@
     const e = d.earnings;
     const max = Math.max(1, ...e.months.map((m) => m.total));
     let html = `<div class="stats">
-      <div class="stat"><div class="v">${money(e.this_month, cur)}</div><div class="k">paid this month</div></div>
+      <div class="stat"><div class="v">${money(e.this_month, cur)}</div><div class="k">received this month${e.fees_month ? ` · ${money(e.fees_month, cur)} fees` : ""}</div></div>
       <div class="stat"><div class="v">${money(e.last_month, cur)}</div><div class="k">last month</div></div>
       <div class="stat"><div class="v">${money(e.outstanding, cur)}</div><div class="k">${e.outstanding_count} unpaid${e.overdue ? ` · <span style="color:var(--red)">${e.overdue} overdue</span>` : ""}</div></div>
     </div>
     <div class="bars">${e.months.map((m) => `<div><i style="height:${(m.total / max) * 100}%"></i>${esc(m.month)}</div>`).join("")}</div>
     <div class="mod-bar" style="margin-top:12px"><div class="seg">${[["week", "This week"], ["month", "This month"], ["last_month", "Last month"]].map(([k, l]) => `<button data-m="period" data-p="${k}" class="${D.period === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
-    <div class="group"><h4>Hours per client</h4>`;
-    html += d.hours.length ? d.hours.map((h) => `<div class="card" data-m="client" data-id="${h.client_id}"><div class="t"><span>${esc(h.name)}</span><span>${dur(h.secs)}</span></div>
-      <div class="m">${h.rate ? `<span>${money(h.secs / 3600 * h.rate, h.currency)} at ${money(h.rate, h.currency)}/h</span>` : "<span>set an hourly rate</span>"}${h.match ? "" : '<span class="warn">add matching words to count hours</span>'}
-      <span style="flex:1"></span><button class="small" data-m="invoice" data-id="${h.client_id}">Invoice this period</button></div></div>`).join("")
-      : `<div class="empty"><b>No clients yet.</b>When you win a lead, set its stage to Client. Margin then counts hours from your timeline using the client's keywords.</div>`;
+    <div class="group"><h4>Hours tracked this ${D.period === "week" ? "week" : "month"}</h4>`;
+    if (d.coming_in.length) {
+      html = html.replace('<div class="mod-bar" style="margin-top:12px">', `<div class="group"><h4>Coming in · ${money(d.coming_total, cur)}</h4>${d.coming_in.map((x) => `
+        <div class="ev"><b>${money(x.amount, x.currency)}</b> <span class="k">${x.when ? day(x.when) : "no date"} · ${esc(x.client)}</span><br>${esc(x.label)}${x.gross !== x.amount ? ` <span class="muted">(${money(x.gross, x.currency)} before fee)</span>` : ""}</div>`).join("")}</div>
+        <div class="mod-bar" style="margin-top:12px">`);
+    }
+    const cm = Object.fromEntries((d.clients_money || []).map((x) => [x.client_id, x]));
+    html += d.hours.length ? d.hours.map((h) => {
+      const b = cm[h.client_id] || {};
+      const act = b.can_invoice_hours ? `<button class="small" data-m="invoice" data-id="${h.client_id}">Invoice hours</button>`
+        : b.can_invoice_month && !b.invoiced_this_month ? `<button class="small" data-m="retainer" data-id="${h.client_id}">Invoice month</button>` : "";
+      return `<div class="card" data-m="client" data-id="${h.client_id}"><div class="t"><span>${esc(h.name)} <span class="muted">· ${esc(b.label || "")}</span></span><span>${dur(h.secs)}</span></div>
+      <div class="m"><span>${esc(b.headline || "")}</span>${b.effective_rate != null ? `<span class="${b.below_target ? "warn" : ""}">${money(b.effective_rate, h.currency)}/h effective</span>` : ""}
+      ${h.match ? "" : '<span class="warn">add matching words to count hours</span>'}<span style="flex:1"></span>${act}</div></div>`;
+    }).join("")
+      : `<div class="empty"><b>No clients yet.</b>When you win a lead, set its stage to Client and choose how they pay. Margin then counts hours from your timeline using the client's keywords.</div>`;
+    if (d.target_rate) html += `<div class="muted tiny">Your target: ${money(d.target_rate, cur)}/h effective (Settings · My business).</div>`;
     html += `</div><div class="group"><h4>Invoices <button class="small ghost" data-m="blank-invoice" style="float:right">${ic("plus")}Invoice</button></h4>`;
     html += d.invoices.length ? d.invoices.map((i) => `<div class="card" data-m="inv" data-id="${i.id}"><div class="t"><span>${esc(i.number)} · ${esc(i.client_company || i.client_name)}</span><span class="stage-chip ${i.status === "paid" ? "won" : i.status === "sent" ? "proposal" : ""}">${esc(i.status)}</span></div>
       <div class="m"><span>${money(i.total, i.currency)}</span><span class="${i.status === "sent" && i.due_at < Date.now() / 1000 ? "late" : ""}">due ${day(i.due_at)}</span></div></div>`).join("") : '<div class="muted">No invoices yet.</div>';
@@ -259,11 +344,15 @@
         await loadDesk(); openInvoice(inv.id);
       }, { saveLabel: "Create" });
     }
+    if (a === "retainer") {
+      try { const inv = await api("POST", `/api/clients/${b.dataset.id}/retainer-invoice`); await loadDesk(); return openInvoice(inv.id); }
+      catch (err) { return toastMsg(err.message); }
+    }
     if (a === "inv") return openInvoice(Number(b.dataset.id));
     if (a === "payment") {
       return form("Payment received", [
         { key: "client_id", label: "From", type: "select", options: [["", "—"], ...D.data.clients.map((c) => [c.id, c.name])] },
-        { key: "amount", label: "Amount", type: "number" },
+        { key: "amount", label: "Amount you received", type: "number", hint: "For Upwork clients, log it from the client page so the fee is taken off." },
         { key: "currency", label: "Currency", default: (D.data.profile && D.data.profile.currency) || "USD" },
         { key: "note", label: "Note" }], {}, async (out) => {
         await api("POST", "/api/t/payments", { ...out, client_id: out.client_id ? Number(out.client_id) : null });

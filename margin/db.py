@@ -189,13 +189,41 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (kind, ref)
     );
     """,
+    # 4: how each client pays (billing types), milestones, platform fees
+    """
+    ALTER TABLE clients ADD COLUMN billing TEXT NOT NULL DEFAULT 'hourly';
+    ALTER TABLE clients ADD COLUMN monthly_amount REAL NOT NULL DEFAULT 0;
+    ALTER TABLE clients ADD COLUMN billing_day INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE clients ADD COLUMN included_hours REAL NOT NULL DEFAULT 0;
+    ALTER TABLE clients ADD COLUMN weekly_limit REAL NOT NULL DEFAULT 0;
+    ALTER TABLE clients ADD COLUMN fee_pct REAL NOT NULL DEFAULT 0;
+    ALTER TABLE payments ADD COLUMN fee REAL NOT NULL DEFAULT 0;
+    ALTER TABLE payments ADD COLUMN milestone_id INTEGER;
+    CREATE TABLE milestones (
+        id INTEGER PRIMARY KEY,
+        client_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        amount REAL NOT NULL DEFAULT 0,
+        due_at INTEGER,
+        status TEXT NOT NULL DEFAULT 'planned',
+        submitted_at INTEGER,
+        paid_at INTEGER,
+        invoice_id INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+    );
+    CREATE INDEX milestones_client ON milestones(client_id);
+    """,
 ]
 
 # Tables the generic CRUD helpers may touch, with the columns callers may set.
 EDITABLE: dict[str, tuple[str, ...]] = {
-    "clients": ("name", "company", "contact", "source", "source_ref", "stage", "value", "currency", "rate", "match", "notes"),
+    "clients": ("name", "company", "contact", "source", "source_ref", "stage", "value", "currency", "rate", "match", "notes",
+                "billing", "monthly_amount", "billing_day", "included_hours", "weekly_limit", "fee_pct"),
+    "milestones": ("client_id", "title", "amount", "due_at", "status", "submitted_at", "paid_at", "invoice_id"),
     "invoices": ("client_id", "number", "issued_at", "due_at", "status", "currency", "lines", "total", "notes", "paid_at"),
-    "payments": ("client_id", "invoice_id", "ts", "amount", "currency", "note"),
+    "payments": ("client_id", "invoice_id", "ts", "amount", "currency", "note", "fee", "milestone_id"),
     "prompts": ("name", "tags"),
     "snippets": ("title", "lang", "body", "tags"),
     "experiments": ("title", "status", "model", "params", "dataset", "metrics", "notes"),

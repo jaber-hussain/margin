@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
 from . import __version__
-from . import activity, brain, crm
+from . import activity, billing, brain, crm
 from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
@@ -163,6 +163,8 @@ class Margin(ModulesMixin):
                 try:
                     backup_if_due(self.store, self.cfg.backup_dir, self.cfg.backup_keep)
                     self.store.prune_activity(now_ts() - self.cfg.activity_keep_days * 86400)
+                    if billing.retainer_reminders(self.store):
+                        self.changed()
                 except Exception:
                     log.exception("backup/prune failed")
             self.wake.wait(5)

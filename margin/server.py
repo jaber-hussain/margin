@@ -90,6 +90,14 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", "/api/leads/add", lambda body: app.lead_add(body))
     add("POST", "/api/leads/dismiss", lambda body: app.lead_dismiss(body.get("key", "")))
 
+    # billing (how each client pays)
+    add("POST", r"/api/clients/(\d+)/milestones", lambda body, cid: app.milestone_add(int(cid), body))
+    add("POST", r"/api/milestones/(\d+)/status", lambda body, mid: app.milestone_status(int(mid), body.get("status", "")))
+    add("POST", r"/api/milestones/(\d+)/invoice", lambda body, mid: app.milestone_invoice(int(mid)))
+    add("DELETE", r"/api/milestones/(\d+)", lambda body, mid: app.milestone_delete(int(mid)))
+    add("POST", r"/api/clients/(\d+)/retainer-invoice", lambda body, cid: app.retainer_invoice(int(cid)))
+    add("POST", r"/api/clients/(\d+)/payment", lambda body, cid: app.client_payment(int(cid), body))
+
     # freelance desk
     add("GET", "/api/desk", lambda body: app.desk(body.get("period", "month")))
     add("GET", "/api/profile", lambda body: app.profile())

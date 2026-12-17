@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from . import brain, crm, toolkit
+from . import billing, brain, crm, toolkit
 from .ai import AIError
 from .config import DATA_DIR
 from .db import now_ts
@@ -28,7 +28,7 @@ class ModulesMixin:
 
     def profile_save(self, body: dict) -> dict:
         p = self.profile()
-        for k in ("name", "email", "address", "currency", "payment", "about"):
+        for k in ("name", "email", "address", "currency", "payment", "about", "target_rate"):
             if k in body:
                 p[k] = str(body[k])[:4000]
         self.store.set_kv("profile", json.dumps(p))
@@ -50,7 +50,9 @@ class ModulesMixin:
         hrs = crm.hours_by_client(self.store, start, end, [c for c in clients if c["stage"] == "won"])
         for c in clients:
             c["hours_week"] = hrs.get(c["id"], {}).get("secs", 0)
+            c["billing_label"] = billing.BILLING_TYPES.get(c.get("billing") or "hourly", "")
         return {
+            "billing_types": [[k, v] for k, v in billing.BILLING_TYPES.items()],
             "clients": clients,
             "stages": [{"key": s, "label": crm.STAGE_LABEL[s]} for s in crm.STAGES],
             "sources": crm.SOURCES,
@@ -70,7 +72,56 @@ class ModulesMixin:
             "tasks": self.store.q("SELECT * FROM tasks WHERE client_id=? AND deleted_at IS NULL ORDER BY done_at IS NOT NULL, due_at", (cid,)),
             "invoices": self.store.q("SELECT * FROM invoices WHERE client_id=? AND deleted_at IS NULL ORDER BY issued_at DESC", (cid,)),
             "stages": [{"key": s, "label": crm.STAGE_LABEL[s]} for s in crm.STAGES],
+            "billing": billing.summary(self.store, c, target_rate=self._target_rate()),
+            "billing_types": [[k, v] for k, v in billing.BILLING_TYPES.items()],
         }
+
+    def _target_rate(self) -> float:
+        try:
+            return float(self.profile().get("target_rate") or 0)
+        except ValueError:
+            return 0.0
+
+    # --- billing actions -------------------------------------------------------
+    def milestone_add(self, cid: int, body: dict) -> dict:
+        try:
+            amount = float(body.get("amount") or 0)
+        except ValueError:
+            raise ApiError(400, "Amount must be a number")
+        m = billing.add_milestone(self.store, cid, str(body.get("title", "")), amount)
+        self.changed()
+        return m
+
+    def milestone_status(self, mid: int, status: str) -> dict:
+        try:
+            m = billing.set_milestone_status(self.store, mid, status)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        self.changed()
+        return m
+
+    def milestone_invoice(self, mid: int) -> dict:
+        return billing.invoice_milestone(self.store, mid)
+
+    def milestone_delete(self, mid: int) -> None:
+        self.store.soft_delete("milestones", mid)
+
+    def retainer_invoice(self, cid: int) -> dict:
+        try:
+            return billing.retainer_invoice(self.store, cid)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    def client_payment(self, cid: int, body: dict) -> dict:
+        try:
+            gross = float(body.get("gross") or 0)
+        except ValueError:
+            raise ApiError(400, "Amount must be a number")
+        if gross <= 0:
+            raise ApiError(400, "Enter the amount the client paid")
+        p = billing.log_platform_payment(self.store, cid, gross, str(body.get("note", ""))[:200])
+        self.changed()
+        return p
 
     def client_create(self, body: dict) -> dict:
         if not str(body.get("name", "")).strip():
@@ -161,6 +212,15 @@ class ModulesMixin:
         start, end = crm.period_bounds(period)
         won = [c for c in self.store.rows("clients") if c["stage"] == "won"]
         hrs = crm.hours_by_client(self.store, start, end, won)
+        target = self._target_rate()
+        summaries = []
+        for c in won:
+            sm = billing.summary(self.store, c, target_rate=target)
+            sm.update(client_id=c["id"], name=c["company"] or c["name"], secs=hrs.get(c["id"], {}).get("secs", 0),
+                      rate=c["rate"], match=c["match"])
+            summaries.append(sm)
+        coming = sorted((dict(e, client=s["name"], currency=s["currency"]) for s in summaries for e in s["expected"]),
+                        key=lambda e: e["when"] or 9e18)
         invoices = self.store.q(
             """SELECT i.*, c.name AS client_name, c.company AS client_company FROM invoices i
                JOIN clients c ON c.id=i.client_id WHERE i.deleted_at IS NULL ORDER BY i.issued_at DESC LIMIT 50""")
@@ -169,6 +229,10 @@ class ModulesMixin:
             "hours": sorted(({"client_id": c["id"], "name": c["company"] or c["name"], "secs": hrs.get(c["id"], {}).get("secs", 0),
                               "rate": c["rate"], "currency": c["currency"], "match": c["match"]} for c in won), key=lambda h: -h["secs"]),
             "earnings": crm.earnings(self.store),
+            "clients_money": sorted(summaries, key=lambda s: -(s["hours_month"] or 0)),
+            "coming_in": coming,
+            "coming_total": round(sum(e["amount"] for e in coming), 2),
+            "target_rate": target,
             "invoices": invoices,
             "payments": self.store.q("SELECT p.*, c.name AS client_name FROM payments p LEFT JOIN clients c ON c.id=p.client_id "
                                      "WHERE p.deleted_at IS NULL ORDER BY p.ts DESC LIMIT 20"),

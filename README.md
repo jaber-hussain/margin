@@ -39,7 +39,7 @@ CPUs get a smaller model.
 | **Your day** | A private timeline of which app and window you used, with time per app, away time and a list of your day. No keystrokes, no screenshots. |
 | **Local AI** | Reads what you type (English, Urdu, Roman Urdu…), explains your day as real tasks plus a standup, writes a morning brief and answers `? questions` about your notes and timeline. It runs on your GPU through [Ollama](https://ollama.com). Nothing leaves the PC. |
 | **Clients** | A lead pipeline (Found → Messaged → Proposal → Client), follow-up reminders, Upwork/LinkedIn pages you spent time on offered as leads, and AI-drafted proposals and follow-ups. |
-| **Money** | Hours per client counted from your timeline, invoices from those hours (print to PDF), payments and monthly earnings. |
+| **Money** | Each client has a way of paying: Upwork hourly, Upwork fixed-price, monthly retainer, fixed project or direct hourly. Margin counts hours from your timeline, invoices only where you bill yourself (retainer months, milestones, direct hours), takes platform fees off payouts, shows what's coming in and when, and gives each client an effective hourly rate. |
 | **Tools** | Prompt library with versions and a test run on the local model, snippets, an experiment log, a reading list built from papers you opened, and a live GPU monitor. |
 | **Search by meaning** | Type `/that medical messaging project` and it finds the clinic WhatsApp bot note. |
 | **Looks** | Light, dark or follow Windows, with a frosted-glass window. |
@@ -118,6 +118,7 @@ margin/
   activity.py    timeline tracker and day summary
   ai.py, brain.py, ai_setup.py   local AI client, prompts, one-click setup
   crm.py         clients, follow-ups, lead spotting, hours, invoices
+  billing.py     how each client pays: retainers, milestones, Upwork payouts and fees
   toolkit.py     prompts, reading list, GPU stats
   search.py      embeddings index + search by meaning
   ui/            the pad (HTML/CSS/JS, no framework)
