@@ -436,6 +436,9 @@ html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) { 
 html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #pad,
 html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #strip { display: none !important; }
 html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #island { display: flex; }
+/* An open sheet (client, invoice, form) stays open for when the card comes back, but must not cover the
+   island or the strip: on a 5 px window its top edge would hide the handle and swallow the hover. */
+body:is([data-mode="strip"], [data-mode="tucked"]) #modal { display: none !important; }
 /* light theme: a light frosted island instead of the black notch */
 html[data-theme="light"] #island {
   background: rgba(250, 250, 251, .94); color: #3f3f46;
