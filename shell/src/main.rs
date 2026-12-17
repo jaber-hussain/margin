@@ -375,8 +375,10 @@ fn get_autostart() -> bool {
 }
 
 #[tauri::command]
-fn set_autostart(on: bool) -> Result<bool, String> {
+fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
     set_autostart_value(on)?;
+    // Remember the choice in the data folder (it survives reinstalls) so startup can repair the entry.
+    let _ = std::fs::write(app.state::<Shell>().data.join("autostart_decided"), if on { "on" } else { "off" });
     Ok(autostart_enabled())
 }
 
@@ -402,9 +404,11 @@ fn main() {
     let data = data_dir(core_exe.is_some(), &root);
     let _ = std::fs::create_dir_all(&data);
     let cfg = config(&data);
-    // An installed copy starts with Windows unless you turned that off.
+    // An installed copy starts with Windows unless you turned that off in Settings. Re-check on every
+    // start: uninstalling removes the Windows entry, and a reinstall must put it back (pointing at this exe).
     let marker = data.join("autostart_decided");
-    if core_exe.is_some() && !marker.exists() {
+    let choice = std::fs::read_to_string(&marker).unwrap_or_default();
+    if core_exe.is_some() && choice.trim() != "off" && !autostart_enabled() {
         if set_autostart_value(true).is_ok() {
             let _ = std::fs::write(&marker, "on");
         }
