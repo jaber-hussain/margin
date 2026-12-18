@@ -10,6 +10,9 @@ Billing types
                  billing day and invoices the month in one click (extra hours added at your hourly rate).
   fixed          Direct fixed-price project: milestones (e.g. 50% deposit, 50% on delivery), each invoiced.
   hourly         Direct hourly: invoice the hours tracked from your timeline at your rate.
+  salary         Salaried job: a fixed salary each month, paid on a pay day. Never invoiced; Margin tracks your
+                 hours for the job, expects the salary on pay day, and logs it in one click when it arrives
+                 (optionally minus a transfer fee, e.g. Payoneer or Wise).
 
 For every client Margin shows the effective hourly rate (what you are paid / hours you actually spent).
 """
@@ -28,8 +31,10 @@ BILLING_TYPES = {
     "monthly": "Monthly retainer",
     "fixed": "Fixed project",
     "hourly": "Hourly (direct)",
+    "salary": "Salaried job",
 }
 PLATFORM = {"upwork_hourly", "upwork_fixed"}
+NO_INVOICE = {"upwork_hourly", "upwork_fixed", "salary"}  # someone else bills, or nobody does
 MILESTONE_FLOW = {
     "upwork_fixed": ["planned", "funded", "submitted", "paid"],
     "fixed": ["planned", "invoiced", "paid"],
@@ -85,6 +90,24 @@ def _month_key(now: datetime) -> str:
     return now.strftime("%Y-%m")
 
 
+def is_job(c: dict) -> bool:
+    return (c.get("billing") or "") == "salary"
+
+
+def pay_day(c: dict, now: datetime) -> date:
+    day = min(max(int(c.get("billing_day") or 1), 1), 28)
+    return now.date().replace(day=day)
+
+
+def salary_logged(store: Store, cid: int, now: datetime) -> int | None:
+    """The payment id if this month's salary has been logged, else None."""
+    pid = store.get_kv(f"salary_logged:{cid}:{_month_key(now)}")
+    if not pid:
+        return None
+    p = store.get("payments", int(pid))
+    return p["id"] if p and not p["deleted_at"] else None
+
+
 def summary(store: Store, c: dict, now: datetime | None = None, target_rate: float = 0) -> dict:
     """Everything the pad shows about one client's money."""
     now = now or datetime.now()
@@ -100,9 +123,26 @@ def summary(store: Store, c: dict, now: datetime | None = None, target_rate: flo
         "paid_month": _paid(store, c["id"], ms, me), "paid_total": _paid(store, c["id"]),
         "effective_rate": None, "headline": "", "detail": "", "expected": [], "milestones": [],
         "can_invoice_hours": b == "hourly", "can_invoice_month": b == "monthly", "uses_milestones": b in MILESTONE_FLOW,
-        "platform": b in PLATFORM,
+        "platform": b in PLATFORM, "is_job": b == "salary", "can_log_salary": False,
     }
-    if b == "upwork_hourly":
+    if b == "salary":
+        amount = float(c.get("monthly_amount") or 0)
+        net = after_fee(amount, fee)
+        got = salary_logged(store, c["id"], now) is not None
+        pd = pay_day(c, now)
+        out["effective_rate"] = round(net / h_month, 2) if amount and h_month >= 0.5 else None
+        out["headline"] = f"{now:%B}: {h_month:.1f}h · {h_week:.1f}h this week" + (f" · {amount:,.0f}/month" if amount else "")
+        if not amount:
+            out["detail"] = "Set the monthly salary to see your effective hourly rate"
+        elif got:
+            out["detail"] = f"{now:%B} salary received"
+        else:
+            out["detail"] = f"Salary expected on {pd:%d %B}" + (" (pay day has passed)" if now.date() > pd else "")
+        out["salary_received"] = got
+        out["can_log_salary"] = bool(amount) and not got
+        if amount and not got:
+            out["expected"].append({"label": f"{now:%B} salary", "gross": amount, "amount": net, "when": _ts(pd)})
+    elif b == "upwork_hourly":
         limit = float(c.get("weekly_limit") or 0)
         billable = min(h_week, limit) if limit else h_week
         gross = billable * rate
@@ -212,6 +252,8 @@ def retainer_invoice(store: Store, cid: int, now: datetime | None = None, due_da
     """One invoice for this month's retainer, plus any hours over the included hours at the hourly rate."""
     now = now or datetime.now()
     c = store.get("clients", cid)
+    if c["billing"] != "monthly":
+        raise ValueError(f"{c['company'] or c['name']} isn't billed as a monthly retainer")
     amount = float(c["monthly_amount"] or 0)
     if amount <= 0:
         raise ValueError("Set the monthly amount for this client first")
@@ -239,6 +281,23 @@ def log_platform_payment(store: Store, cid: int, gross: float, note: str = "", t
     p = store.insert("payments", {"client_id": cid, "ts": ts or now_ts(), "amount": round(float(gross) - fee, 2), "fee": fee,
                                   "currency": c["currency"] or "USD", "note": note or "Payment"})
     crm.add_event(store, cid, "payment", f"Received {float(gross) - fee:,.2f} ({note or 'payment'}" + (f", fee {fee:,.2f})" if fee else ")"))
+    return p
+
+
+def log_salary(store: Store, cid: int, now: datetime | None = None, amount: float | None = None) -> dict:
+    """Record this month's salary as received (once per month). `amount` overrides the usual salary,
+    e.g. when a month was paid short or with a bonus; the job's fee % (transfer fee) is taken off."""
+    now = now or datetime.now()
+    c = store.get("clients", cid)
+    if not c or c["billing"] != "salary":
+        raise ValueError("That isn't a salaried job")
+    if salary_logged(store, cid, now):
+        raise ValueError(f"{now:%B} salary is already logged")
+    gross = float(amount if amount not in (None, "") else c["monthly_amount"] or 0)
+    if gross <= 0:
+        raise ValueError("Set the monthly salary for this job first")
+    p = log_platform_payment(store, cid, gross, f"Salary, {now:%B %Y}", ts=now_ts())
+    store.set_kv(f"salary_logged:{cid}:{_month_key(now)}", str(p["id"]))
     return p
 
 

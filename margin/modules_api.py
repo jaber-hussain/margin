@@ -51,6 +51,7 @@ class ModulesMixin:
         for c in clients:
             c["hours_week"] = hrs.get(c["id"], {}).get("secs", 0)
             c["billing_label"] = billing.BILLING_TYPES.get(c.get("billing") or "hourly", "")
+            c["is_job"] = billing.is_job(c)
         return {
             "billing_types": [[k, v] for k, v in billing.BILLING_TYPES.items()],
             "clients": clients,
@@ -111,6 +112,19 @@ class ModulesMixin:
             return billing.retainer_invoice(self.store, cid)
         except ValueError as e:
             raise ApiError(400, str(e))
+
+    def salary_received(self, cid: int, body: dict) -> dict:
+        amount = body.get("amount")
+        try:
+            amount = float(amount) if amount not in (None, "") else None
+        except ValueError:
+            raise ApiError(400, "Amount must be a number")
+        try:
+            p = billing.log_salary(self.store, cid, amount=amount)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        self.changed()
+        return p
 
     def client_payment(self, cid: int, body: dict) -> dict:
         try:
@@ -236,7 +250,8 @@ class ModulesMixin:
             "invoices": invoices,
             "payments": self.store.q("SELECT p.*, c.name AS client_name FROM payments p LEFT JOIN clients c ON c.id=p.client_id "
                                      "WHERE p.deleted_at IS NULL ORDER BY p.ts DESC LIMIT 20"),
-            "clients": [{"id": c["id"], "name": c["company"] or c["name"], "rate": c["rate"], "currency": c["currency"]} for c in won],
+            "clients": [{"id": c["id"], "name": c["company"] or c["name"], "rate": c["rate"], "currency": c["currency"],
+                         "is_job": billing.is_job(c)} for c in won],
             "profile": self.profile(),
         }
 

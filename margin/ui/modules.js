@@ -73,6 +73,11 @@
     if (c.value) meta.push(money(c.value, c.currency));
     if (c.stage === "won" && c.billing_label) meta.push(esc(c.billing_label));
     if (c.stage === "won" && c.hours_week) meta.push(`${dur(c.hours_week)} this week`);
+    if (c.is_job) {
+      if (c.monthly_amount) meta.push(`${money(c.monthly_amount, c.currency)}/month`);
+      return `<div class="card" data-client="${c.id}"><div class="t"><span>${esc(c.name)}${c.company ? ` <span class="muted">· ${esc(c.company)}</span>` : ""}</span>
+        <span class="stage-chip won">Job</span></div><div class="m">${meta.map((x) => `<span>${x}</span>`).join("")}</div></div>`;
+    }
     meta.push(`${c.source}`);
     if (c.needs_followup) meta.push(`<span class="warn">follow up · ${esc(ago(c.last_contact))}</span>`);
     else meta.push(`last ${esc(ago(c.last_contact))}`);
@@ -85,9 +90,10 @@
     const q = C.filter.toLowerCase();
     const list = d.clients.filter((c) => !q || `${c.name} ${c.company} ${c.notes}`.toLowerCase().includes(q));
     let html = `<div class="mod-bar">
-      <button class="small primary" data-c="new">${ic("plus")}Lead</button>
+      ${C.view === "jobs" ? `<button class="small primary" data-c="new-job" title="A salaried job: monthly salary, hours tracked, never invoiced">${ic("plus")}Job</button>`
+        : `<button class="small primary" data-c="new">${ic("plus")}Lead</button>`}
       <input type="search" placeholder="Filter" value="${esc(C.filter)}" data-c="filter">
-      <div class="seg"><button data-c="view" data-v="pipeline" class="${C.view === "pipeline" ? "on" : ""}">Pipeline</button><button data-c="view" data-v="clients" class="${C.view === "clients" ? "on" : ""}">Clients</button><button data-c="view" data-v="lost" class="${C.view === "lost" ? "on" : ""}">Lost</button></div>
+      <div class="seg"><button data-c="view" data-v="pipeline" class="${C.view === "pipeline" ? "on" : ""}">Pipeline</button><button data-c="view" data-v="clients" class="${C.view === "clients" ? "on" : ""}">Clients</button><button data-c="view" data-v="jobs" class="${C.view === "jobs" ? "on" : ""}">Jobs</button><button data-c="view" data-v="lost" class="${C.view === "lost" ? "on" : ""}">Lost</button></div>
     </div>`;
     if (C.view === "pipeline" && d.suggestions.length) {
       html += `<div class="group"><h4>Spotted while you browsed · add as leads?</h4>${d.suggestions.map((s) => `
@@ -98,9 +104,12 @@
       const groups = PIPE.map((st) => [st, list.filter((c) => c.stage === st)]).filter(([, l]) => l.length);
       html += groups.map(([st, l]) => `<div class="group"><h4>${esc(d.stages.find((x) => x.key === st).label)} · ${l.length}</h4>${l.map(clientCard).join("")}</div>`).join("");
       if (!groups.length) html += `<div class="empty"><b>No leads yet.</b>Press Lead, type <code>lead: Sara, needs a support bot, upwork, $1500</code> in the capture box, or add one from the suggestions above.</div>`;
+    } else if (C.view === "jobs") {
+      const l = list.filter((c) => c.stage === "won" && c.is_job);
+      html += l.length ? l.map(clientCard).join("") : `<div class="empty"><b>No jobs yet.</b>Press Job to add a salaried job. Margin counts your hours for it from the timeline, expects the salary on pay day and never invoices it.</div>`;
     } else {
       const want = C.view === "clients" ? "won" : "lost";
-      const l = list.filter((c) => c.stage === want);
+      const l = list.filter((c) => c.stage === want && (want !== "won" || !c.is_job));
       html += l.length ? l.map(clientCard).join("") : `<div class="empty"><b>${want === "won" ? "No clients yet." : "Nothing lost. Nice."}</b>${want === "won" ? "Move a lead to the Client stage when you win it." : ""}</div>`;
     }
     setHTML($("v-clients"), html);
@@ -114,6 +123,7 @@
     if (b) {
       const a = b.dataset.c;
       if (a === "view") { C.view = b.dataset.v; return renderClients(); }
+      if (a === "new-job") return editClient({ stage: "won", source: "other", billing: "salary", fee_pct: 0, billing_day: 1, currency: (M.state().profile_currency || "USD") });
       if (a === "new") return editClient({ stage: "found", source: "upwork", billing: "upwork_hourly", fee_pct: 10, currency: (M.state().profile_currency || "USD") });
       if (a === "sug-add") {
         const s = C.data.suggestions.find((x) => x.key === b.dataset.key);
@@ -136,25 +146,27 @@
       hint: "Upwork bills hourly and fixed-price contracts itself. Margin then only tracks your time, payouts and fees." },
     { key: "value", label: "Budget / deal value", type: "number", show: (v) => ["fixed", "upwork_fixed"].includes(v.billing) || v.stage !== "won",
       hint: "For a fixed project: the full budget. Split it into milestones on the client page (e.g. 50% upfront, 50% on delivery)." },
-    { key: "monthly_amount", label: "Monthly amount", type: "number", show: (v) => v.billing === "monthly" },
-    { key: "billing_day", label: "Bill on day of the month", type: "number", default: 1, show: (v) => v.billing === "monthly",
-      hint: "Margin reminds you on this day to send the month's invoice." },
+    { key: "monthly_amount", label: "Monthly amount (retainer or salary)", type: "number", show: (v) => ["monthly", "salary"].includes(v.billing) },
+    { key: "billing_day", label: "Day of the month (bill day, or pay day for a job)", type: "number", default: 1, show: (v) => ["monthly", "salary"].includes(v.billing),
+      hint: "Retainer: Margin reminds you to send the invoice. Job: the salary is expected on this day." },
     { key: "included_hours", label: "Hours included per month (0 = no cap)", type: "number", show: (v) => v.billing === "monthly",
       hint: "Hours over this are added to the invoice at the hourly rate below." },
     { key: "rate", label: "Hourly rate", type: "number", show: (v) => ["hourly", "upwork_hourly", "monthly"].includes(v.billing) },
     { key: "weekly_limit", label: "Weekly hour limit (0 = none)", type: "number", show: (v) => v.billing === "upwork_hourly",
       hint: "Hours over the contract's weekly limit aren't billed by Upwork." },
-    { key: "fee_pct", label: "Platform fee %", type: "number", show: (v) => v.billing.startsWith("upwork"),
-      hint: "Upwork's fee for this contract (0–15%, shown on the contract). Margin counts earnings after it." },
+    { key: "fee_pct", label: "Platform / transfer fee %", type: "number", show: (v) => v.billing.startsWith("upwork") || v.billing === "salary",
+      hint: "Upwork: the contract's fee (0–15%). Job: what Payoneer, Wise or your bank takes off the salary (0 if none). Margin counts earnings after it." },
     { key: "currency", label: "Currency", default: "USD" },
     { key: "match", label: "Words that identify this client's work", hint: "Comma separated, e.g. clinic-bot, ClinicCo. Window titles containing them count as hours for this client." },
     { key: "notes", label: "What they need / job post (paste it, the AI uses it for proposals)", type: "textarea", rows: 6 },
   ];
   function editClient(values) {
-    form(values.id ? "Edit client" : "New lead", CLIENT_FIELDS(), values, async (out) => {
+    const job = values.billing === "salary";
+    form(values.id ? (job ? "Edit job" : "Edit client") : (job ? "New job" : "New lead"), CLIENT_FIELDS(), values, async (out) => {
       if (!out.name.trim()) return toastMsg("A name is needed");
       const c = values.id ? await api("PATCH", `/api/clients/${values.id}`, out) : await api("POST", "/api/clients", out);
-      toastMsg(values.id ? "Saved" : "Lead added");
+      toastMsg(values.id ? "Saved" : out.billing === "salary" ? "Job added" : "Lead added");
+      if (!values.id && out.billing === "salary") C.view = "jobs";
       await loadClients(); openClient(c.id);
     }, values.id ? { onDelete: async () => {
       await api("DELETE", `/api/clients/${values.id}`); closeSheet(); await loadClients();
@@ -167,16 +179,17 @@
     if (!C.data) await loadClients().catch(() => {});
     const d = await api("GET", `/api/clients/${id}`);
     const c = d.client;
-    const ai = M.aiOn();
+    const job = c.billing === "salary";
+    const ai = M.aiOn() && !job;
     const body = openSheet(c.name, `
-      <div class="muted">${esc(c.company || "")}${c.company ? " · " : ""}${esc(c.source)}${c.value ? " · " + money(c.value, c.currency) : ""}${c.contact ? " · " + esc(c.contact) : ""}</div>
-      <div class="seg" style="margin:10px 0;flex-wrap:wrap">${d.stages.map((s) => `<button data-x="stage" data-s="${s.key}" class="${s.key === c.stage ? "on" : ""}">${esc(s.label)}</button>`).join("")}</div>
-      ${c.needs_followup ? `<div class="alert-card" style="margin:8px 0"><div class="t">No reply since ${esc(ago(c.last_contact))}</div><div class="m">Time for a friendly follow-up.</div></div>` : ""}
-      <div class="row gap">
-        <button class="small" data-x="log" data-k="message">${ic("mail")}Sent message</button>
+      <div class="muted">${esc(c.company || "")}${c.company ? " · " : ""}${job ? "Salaried job" : esc(c.source)}${c.value ? " · " + money(c.value, c.currency) : ""}${c.contact ? " · " + esc(c.contact) : ""}</div>
+      ${job ? "" : `<div class="seg" style="margin:10px 0;flex-wrap:wrap">${d.stages.map((s) => `<button data-x="stage" data-s="${s.key}" class="${s.key === c.stage ? "on" : ""}">${esc(s.label)}</button>`).join("")}</div>`}
+      ${c.needs_followup && !job ? `<div class="alert-card" style="margin:8px 0"><div class="t">No reply since ${esc(ago(c.last_contact))}</div><div class="m">Time for a friendly follow-up.</div></div>` : ""}
+      <div class="row gap" style="${job ? "margin-top:10px" : ""}">
+        ${job ? "" : `<button class="small" data-x="log" data-k="message">${ic("mail")}Sent message</button>
         <button class="small" data-x="log" data-k="reply">${ic("reply")}Got reply</button>
         <button class="small" data-x="log" data-k="call">${ic("call")}Had call</button>
-        <button class="small" data-x="log" data-k="proposal">${ic("file")}Sent proposal</button>
+        <button class="small" data-x="log" data-k="proposal">${ic("file")}Sent proposal</button>`}
         <button class="small ghost" data-x="log" data-k="note">${ic("plus")}Note</button>
       </div>
       <div id="cl-log"></div>
@@ -197,6 +210,7 @@
       if (x === "inv") return M.openInvoice(Number(b.dataset.id));
       const again = () => { loadClients(); M.refresh(true); return openClient(id); };
       try {
+        if (x === "salary") { await api("POST", `/api/clients/${id}/salary`, {}); toastMsg("Salary logged · added to earnings"); return again(); }
         if (x === "retainer") { const inv = await api("POST", `/api/clients/${id}/retainer-invoice`); return M.openInvoice(inv.id); }
         if (x === "hours-invoice") { const inv = await api("POST", "/api/invoices", { client_id: id, period: "month" }); return M.openInvoice(inv.id); }
         if (x === "ms-add") {
@@ -243,6 +257,7 @@
     let actions = "";
     if (b.can_invoice_month) actions += b.invoiced_this_month ? "" : `<button class="small primary" data-x="retainer">Invoice this month</button>`;
     if (b.can_invoice_hours) actions += `<button class="small primary" data-x="hours-invoice">Invoice this month's hours</button>`;
+    if (b.can_log_salary) actions += `<button class="small primary" data-x="salary">Salary received</button>`;
     actions += `<button class="small" data-x="pay">${b.platform ? "Log Upwork payment" : "Log payment"}</button>`;
     let ms = "";
     if (b.uses_milestones) {
@@ -310,7 +325,8 @@
     html += d.hours.length ? d.hours.map((h) => {
       const b = cm[h.client_id] || {};
       const act = b.can_invoice_hours ? `<button class="small" data-m="invoice" data-id="${h.client_id}">Invoice hours</button>`
-        : b.can_invoice_month && !b.invoiced_this_month ? `<button class="small" data-m="retainer" data-id="${h.client_id}">Invoice month</button>` : "";
+        : b.can_invoice_month && !b.invoiced_this_month ? `<button class="small" data-m="retainer" data-id="${h.client_id}">Invoice month</button>`
+        : b.can_log_salary ? `<button class="small" data-m="salary" data-id="${h.client_id}">Salary received</button>` : "";
       return `<div class="card" data-m="client" data-id="${h.client_id}"><div class="t"><span>${esc(h.name)} <span class="muted">· ${esc(b.label || "")}</span></span><span>${dur(h.secs)}</span></div>
       <div class="m"><span>${esc(b.headline || "")}</span>${b.effective_rate != null ? `<span class="${b.below_target ? "warn" : ""}">${money(b.effective_rate, h.currency)}/h effective</span>` : ""}
       ${h.match ? "" : '<span class="warn">add matching words to count hours</span>'}<span style="flex:1"></span>${act}</div></div>`;
@@ -336,9 +352,14 @@
       const inv = await api("POST", "/api/invoices", { client_id: Number(b.dataset.id), period: D.period });
       await loadDesk(); return openInvoice(inv.id);
     }
+    if (a === "salary") {
+      try { await api("POST", `/api/clients/${b.dataset.id}/salary`, {}); toastMsg("Salary logged · added to earnings"); return loadDesk(); }
+      catch (err) { return toastMsg(err.message); }
+    }
     if (a === "blank-invoice") {
-      if (!D.data.clients.length) return toastMsg("Add a client first (stage: Client)");
-      return form("New invoice", [{ key: "client_id", label: "Client", type: "select", options: D.data.clients.map((c) => [c.id, c.name]) },
+      const billable = D.data.clients.filter((c) => !c.is_job);
+      if (!billable.length) return toastMsg("Add a client first (stage: Client)");
+      return form("New invoice", [{ key: "client_id", label: "Client", type: "select", options: billable.map((c) => [c.id, c.name]) },
         { key: "period", label: "Hours from", type: "select", options: [["month", "This month"], ["last_month", "Last month"], ["week", "This week"]] },
         { key: "rate", label: "Hourly rate (empty = client's rate)", type: "number" }], {}, async (out) => {
         const inv = await api("POST", "/api/invoices", { client_id: Number(out.client_id), period: out.period, rate: out.rate || "" });

@@ -97,6 +97,7 @@ def build_routes(app: "Margin") -> list[Route]:
     add("DELETE", r"/api/milestones/(\d+)", lambda body, mid: app.milestone_delete(int(mid)))
     add("POST", r"/api/clients/(\d+)/retainer-invoice", lambda body, cid: app.retainer_invoice(int(cid)))
     add("POST", r"/api/clients/(\d+)/payment", lambda body, cid: app.client_payment(int(cid), body))
+    add("POST", r"/api/clients/(\d+)/salary", lambda body, cid: app.salary_received(int(cid), body))
 
     # freelance desk
     add("GET", "/api/desk", lambda body: app.desk(body.get("period", "month")))
