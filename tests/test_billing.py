@@ -128,3 +128,52 @@ def test_unpaid_again_and_deleted_invoice_take_their_payment_with_them():
     assert live_payments(s) == []
     crm.delete_invoice(s, inv["id"], undo=True)
     assert [p["amount"] for p in live_payments(s)] == [400]
+
+
+def test_salaried_job_expected_on_pay_day_and_never_invoiced():
+    s = Store(":memory:")
+    c = client(s, billing="salary", monthly_amount=1200, billing_day=5, fee_pct=2)
+    ms, _ = billing.month_bounds()
+    work(s, ms + 3600, 40)
+    sm = billing.summary(s, c)
+    assert sm["is_job"] and sm["can_log_salary"] and not sm["can_invoice_hours"] and not sm["can_invoice_month"]
+    assert sm["hours_month"] == 40 and sm["effective_rate"] == round(1176 / 40, 2)  # after the 2% transfer fee
+    exp = sm["expected"][0]
+    assert exp["gross"] == 1200 and exp["amount"] == 1176
+    assert datetime.fromtimestamp(exp["when"]).day == 5
+    assert billing.retainer_reminders(s) == []
+    for make in (lambda: crm.build_invoice(s, c["id"], 0, 2**31), lambda: billing.retainer_invoice(s, c["id"])):
+        try:
+            make()
+            raise AssertionError("a salaried job must not be invoiced")
+        except ValueError:
+            pass
+    assert s.q("SELECT * FROM invoices") == []
+
+
+def test_salary_logged_once_per_month_and_counts_as_earnings():
+    s = Store(":memory:")
+    c = client(s, billing="salary", monthly_amount=1000, billing_day=1)
+    p = billing.log_salary(s, c["id"])
+    assert p["amount"] == 1000 and "Salary" in p["note"]
+    sm = billing.summary(s, c)
+    assert sm["salary_received"] and not sm["can_log_salary"] and sm["expected"] == []
+    assert "received" in sm["detail"] and sm["paid_month"] == 1000
+    try:
+        billing.log_salary(s, c["id"])
+        raise AssertionError("second salary in one month")
+    except ValueError:
+        pass
+    s.soft_delete("payments", p["id"])  # deleting the payment makes the month expected again
+    assert billing.summary(s, c)["can_log_salary"]
+    assert billing.log_salary(s, c["id"], amount=1100)["amount"] == 1100  # a bonus month
+
+
+def test_log_salary_rejects_non_jobs():
+    s = Store(":memory:")
+    c = client(s, billing="hourly", rate=20)
+    try:
+        billing.log_salary(s, c["id"])
+        raise AssertionError("only salaried jobs")
+    except ValueError:
+        pass

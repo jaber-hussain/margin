@@ -211,6 +211,8 @@ def build_invoice(store: Store, cid: int, start: int, end: int, rate: float | No
     c = store.get("clients", cid)
     if not c:
         raise ValueError("no such client")
+    if c["billing"] == "salary":
+        raise ValueError(f"{c['company'] or c['name']} is a salaried job, so it isn't invoiced")
     rate = float(rate if rate is not None else c["rate"] or 0)
     hrs = hours_by_client(store, start, end, [c]).get(cid, {"days": {}})
     lines = []
