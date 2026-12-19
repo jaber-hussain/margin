@@ -707,13 +707,15 @@
     const sess = r.sessions.slice().reverse().map((x) => `
       <div class="sess"><span class="tm">${esc(x.start)}–${esc(x.end)}</span><span class="lb">${esc(x.label)}</span><span class="mn">${dur(x.minutes * 60)}</span>
       <span></span><span><span class="chip ${x.category.replace(/ /g, "-")}">${esc(x.category)}</span></span><span></span></div>`).join("");
-    const stand = r.standup.length ? `<div class="group" style="margin:10px 0 0"><h4>Standup / client update <button class="small ghost" data-day="copy-standup" style="float:right">Copy</button></h4><ul class="standup">${r.standup.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+    const from = [r.commits ? `${r.commits} commit${r.commits === 1 ? "" : "s"}` : "", r.github ? `${r.github} GitHub item${r.github === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+    const stand = r.standup.length ? `<div class="group" style="margin:10px 0 0"><h4>Standup / client update <button class="small ghost" data-day="copy-standup" style="float:right">Copy</button></h4><ul class="standup">${r.standup.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${from ? `<div class="muted tiny">Includes ${from}.</div>` : ""}</div>` : "";
+    const shipped = (r.shipped || []).length ? `<div class="group" style="margin:10px 0 0"><h4>Shipped</h4>${r.shipped.map((g) => `<div class="ship"><b>${esc(g.client)}</b><ul class="standup">${g.items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`).join("")}</div>` : "";
     return `<div class="explain">
       <div class="group" style="margin:0"><h4>What you worked on ${explained.stale ? '<button class="small ghost" data-day="explain" style="float:right">Update</button>' : ""}</h4></div>
       <p class="sum">${esc(r.summary)}</p>
       <div class="cats">${cats}</div>
       ${sess}
-      ${stand}
+      ${stand}${shipped}
     </div>`;
   }
   let dayBusy = false;
@@ -814,7 +816,9 @@
     if (act === "prev") { dayOffset -= 1; explained = null; return loadDay(); }
     if (act === "next") { dayOffset = Math.min(0, dayOffset + 1); explained = null; return loadDay(); }
     if (act === "copy-standup") {
-      const text = explained.result.standup.map((x) => "- " + x).join("\n");
+      const res = explained.result;
+      const text = res.standup.map((x) => "- " + x).join("\n") + ((res.shipped || []).length
+        ? "\n\nShipped\n" + res.shipped.map((g) => g.client + "\n" + g.items.map((x) => "  - " + x).join("\n")).join("\n") : "");
       try { await navigator.clipboard.writeText(text); toastMsg("Standup copied"); } catch { toastMsg("Couldn't copy"); }
       return;
     }
@@ -872,6 +876,12 @@
     $("st-phone").checked = st.phone_enabled;
     $("st-hide").checked = st.phone_hide_text;
     $("st-track").checked = st.tracking_enabled;
+    if (document.activeElement !== $("st-git-roots")) $("st-git-roots").value = (st.git_roots || []).join("\n");
+    $("st-git-status").textContent = st.git_available ? "" : "Git isn't installed, so no commits can be read.";
+    $("st-github").checked = !!st.github_enabled;
+    $("st-github-more").classList.toggle("hidden", !st.github_enabled);
+    $("st-gh-status").textContent = st.github_token_set ? "Using your saved token."
+      : st.gh_available ? "Using the GitHub CLI (gh). Make sure you've run: gh auth login" : "Install the GitHub CLI and sign in, or save a token below.";
     $("st-ai").checked = st.ai_enabled;
     document.querySelectorAll("#st-placement button").forEach((x) => x.classList.toggle("on", x.dataset.placement === (st.placement || "top")));
     $("st-autohide").checked = !!st.island_autohide;
@@ -924,6 +934,15 @@
   $("st-phone").addEventListener("change", (e) => api("POST", "/api/settings", { phone_enabled: e.target.checked }).then(() => refresh()));
   $("st-hide").addEventListener("change", (e) => api("POST", "/api/settings", { phone_hide_text: e.target.checked }).then(() => refresh()));
   $("st-track").addEventListener("change", (e) => api("POST", "/api/settings", { tracking_enabled: e.target.checked }).then(() => refresh()));
+  $("b-git-save").addEventListener("click", async () => {
+    await api("POST", "/api/settings", { git_roots: $("st-git-roots").value }); toastMsg("Folders saved"); refresh();
+  });
+  $("st-github").addEventListener("change", (e) => api("POST", "/api/settings", { github_enabled: e.target.checked }).then(() => refresh()));
+  $("b-gh-token").addEventListener("click", async () => {
+    const t = $("st-gh-token").value.trim(); if (!t) return toastMsg("Paste a token first");
+    await api("POST", "/api/settings", { github_token: t }); $("st-gh-token").value = ""; toastMsg("Token saved on this PC"); refresh();
+  });
+  $("b-gh-clear").addEventListener("click", async () => { await api("POST", "/api/settings", { github_token: "" }); toastMsg("Token removed"); refresh(); });
   $("st-ai").addEventListener("change", (e) => api("POST", "/api/settings", { ai_enabled: e.target.checked }).then(() => refresh()));
   $("b-ai-model").addEventListener("click", async () => { await api("POST", "/api/settings", { ai_model: $("st-ai-model").value.trim() }); toastMsg("Model saved"); refresh(); });
   $("b-ai-unload").addEventListener("click", async () => {

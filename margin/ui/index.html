@@ -182,6 +182,17 @@
     <p class="muted">Margin records which app and window is in front, every 2 seconds, so the Timeline tab can show your whole day. Nothing else is recorded: no keystrokes, no screenshots. Titles of password managers and private browser windows are hidden. It all stays on this PC and is deleted after 180 days.</p>
     <label class="row"><input type="checkbox" id="st-track"> Record my activity</label>
 
+    <h3 data-ic="code">Commits in your standup</h3>
+    <p class="muted">Margin reads your own commits for the day (plain <code>git log</code>, your author email only) so the standup in Your day says what you shipped, with issue numbers, per client.</p>
+    <label class="field">Repos, or folders that hold repos (one per line) <textarea id="st-git-roots" rows="3" placeholder="D:\workplace"></textarea></label>
+    <div class="row gap"><button class="small" id="b-git-save">Save folders</button><span class="muted tiny" id="st-git-status"></span></div>
+    <label class="row"><input type="checkbox" id="st-github"> Also add my GitHub PRs and issues (asks GitHub over the internet)</label>
+    <div id="st-github-more" class="hidden">
+      <p class="muted tiny" id="st-gh-status"></p>
+      <label class="field">GitHub token (only if the GitHub CLI isn't signed in) <input id="st-gh-token" type="password" autocomplete="off" placeholder="leave empty to use the GitHub CLI"></label>
+      <div class="row gap"><button class="small" id="b-gh-token">Save token</button><button class="small ghost" id="b-gh-clear">Remove token</button></div>
+    </div>
+
     <h3 data-ic="database">Backups</h3>
     <p class="muted">A copy of everything is saved once a day. The last 30 copies are kept.</p>
     <label class="field">Backup folder <input id="st-backup-dir"></label>

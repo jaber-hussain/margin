@@ -113,6 +113,9 @@ Group the log into "sessions": stretches of time spent on ONE piece of work, eve
 - Skip away/off periods unless long breaks are useful context (then category "break").
 summary: 2-3 sentences in plain words: what the day was about and how focused it was.
 standup: 2-5 short bullet points a freelancer could paste into a client update or standup ("Did X", "Started Y").
+If COMMITS or GITHUB sections are given, the standup is built from them first: name the concrete change and keep
+issue and PR numbers exactly as written (e.g. "Fixed #142 login redirect"). When a line shows a client or job in
+[brackets], start that bullet with it ("[Pumpkindeal] Fixed #142 login redirect") and keep one client's bullets together.
 Use only facts from the log. Reply with JSON only."""
 
 
@@ -142,11 +145,13 @@ def day_fingerprint(lines: list[str]) -> str:
     return hashlib.sha1("\n".join(lines).encode()).hexdigest()[:16]
 
 
-def explain_day(ai, summary: dict, day_label: str) -> dict:
+def explain_day(ai, summary: dict, day_label: str, shipped: list[str] | None = None) -> dict:
     lines = day_log_lines(summary)
-    if not lines:
+    if not lines and not shipped:
         return {"sessions": [], "summary": "Nothing recorded for this day.", "standup": []}
     user = f"DAY: {day_label}\nACTIVITY LOG (start-end, minutes, app: window titles):\n" + "\n".join(lines)
+    if shipped:
+        user += "\n\n" + "\n".join(shipped)
     r = ai.chat_json(DAY_SYSTEM, user, DAY_SCHEMA, temperature=0.2, max_tokens=1500, timeout=240)
     sessions = []
     for s in r.get("sessions", []):
@@ -168,7 +173,7 @@ def explain_day(ai, summary: dict, day_label: str) -> dict:
         "sessions": sessions,
         "by_category": sorted(([k, v] for k, v in by_cat.items()), key=lambda kv: -kv[1]),
         "summary": str(r.get("summary", "")).strip()[:800],
-        "standup": [str(x).strip()[:200] for x in r.get("standup", []) if str(x).strip()][:6],
+        "standup": [str(x).strip()[:200] for x in r.get("standup", []) if str(x).strip()][:8],
     }
 
 

@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
 from . import __version__
-from . import activity, billing, brain, crm, insights
+from . import activity, billing, brain, crm, gitlog, insights
 from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
@@ -205,6 +205,11 @@ class Margin(ModulesMixin):
                 "placement": self.cfg.placement,
                 "island_autohide": self.cfg.island_autohide,
                 "ai_model": self.cfg.ai_model,
+                "git_roots": self.cfg.git_roots,
+                "git_available": bool(gitlog.git_exe()),
+                "github_enabled": self.cfg.github_enabled,
+                "github_token_set": bool(self.cfg.github_token),
+                "gh_available": bool(gitlog._gh()),
             },
             "phone_status": self.engine.phone_status,
             "backup": {
@@ -388,6 +393,15 @@ class Margin(ModulesMixin):
         for key in ("phone_enabled", "phone_hide_text", "tracking_enabled", "ai_enabled", "island_autohide"):
             if key in body:
                 setattr(self.cfg, key, bool(body[key]))
+        if "git_roots" in body:
+            raw = body["git_roots"]
+            items = raw if isinstance(raw, list) else str(raw).splitlines()
+            self.cfg.git_roots = [str(x).strip().strip('"') for x in items if str(x).strip()][:20]
+            self._shipped_cache.clear()
+        if "github_enabled" in body:
+            self.cfg.github_enabled = bool(body["github_enabled"])
+        if "github_token" in body:
+            self.cfg.github_token = str(body["github_token"] or "").strip()
         if "backup_dir" in body and str(body["backup_dir"]).strip():
             self.cfg.backup_dir = str(body["backup_dir"]).strip()
         if body.get("new_topic"):
@@ -514,8 +528,35 @@ class Margin(ModulesMixin):
         if not cached:
             return None
         lines = brain.day_log_lines(self.activity_day(day))
+        if (cached.get("result") or {}).get("commits") is not None:  # made with commits: new commits make it stale
+            lines += [f"{c['repo']}{c['sha']}" for c in self.shipped(day)["commits"]]
         cached["stale"] = cached.get("fp") != brain.day_fingerprint(lines)
         return cached
+
+    _shipped_cache: dict = {}
+
+    def shipped(self, day: str, with_github: bool = False) -> dict:
+        """Your commits (and, if turned on, GitHub PRs and issues) for a day, with the client each belongs to."""
+        key = (day, with_github)
+        hit = self._shipped_cache.get(key)
+        if hit and time.time() - hit[0] < 60:
+            return hit[1]
+        start, end = activity.day_bounds(datetime.strptime(day, "%Y-%m-%d").date())
+        cs = gitlog.commits(self.cfg.git_roots, start, end) if self.cfg.git_roots else []
+        gh = []
+        if with_github and self.cfg.github_enabled:
+            gh = gitlog.github_day(day, self.cfg.github_token)
+        won = [c for c in self.store.rows("clients") if c["stage"] == "won"]
+        att = crm.Attribution(self.store, start, end, won)
+        names = {c["id"]: c["company"] or c["name"] for c in won}
+
+        def owner_of(text: str) -> str:
+            return names.get(att.by_text("", text.lower())[1], "")
+
+        out = {"commits": cs, "github": gh, "lines": gitlog.describe(cs, gh, owner_of),
+               "groups": gitlog.grouped(cs, gh, owner_of)}
+        self._shipped_cache[key] = (time.time(), out)
+        return out
 
     def explain_run(self, day: str | None) -> dict:
         self._need_ai()
@@ -526,12 +567,17 @@ class Margin(ModulesMixin):
         self._ai_jobs.add("explain")
         try:
             label = datetime.strptime(day, "%Y-%m-%d").strftime("%A %d %B %Y")
-            result = brain.explain_day(self.ai, summary, label)
+            shipped = self.shipped(day, with_github=True)
+            result = brain.explain_day(self.ai, summary, label, shipped["lines"])
+            result["commits"] = len(shipped["commits"])
+            result["github"] = len(shipped["github"])
+            result["shipped"] = shipped["groups"]
         except AIError as e:
             raise ApiError(502, str(e))
         finally:
             self._ai_jobs.discard("explain")
-        cached = {"fp": brain.day_fingerprint(brain.day_log_lines(summary)), "at": now_ts(), "result": result}
+        fp_lines = brain.day_log_lines(summary) + [f"{c['repo']}{c['sha']}" for c in shipped["commits"]]
+        cached = {"fp": brain.day_fingerprint(fp_lines), "at": now_ts(), "result": result}
         self.store.set_kv(f"explain:{day}", json.dumps(cached))
         cached["stale"] = False
         return cached

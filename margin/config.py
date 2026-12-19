@@ -57,6 +57,9 @@ class Config:
     ai_model: str = ""          # empty = best installed model
     ai_keep_alive: str = "10m"  # how long the model stays in VRAM after use
     ai_url: str = "http://127.0.0.1:11434"
+    git_roots: list = field(default_factory=list)  # repos, or folders of repos, to read your commits from
+    github_enabled: bool = False                    # also ask GitHub for your PRs and issues (opt-in)
+    github_token: str = ""                          # empty = use the GitHub CLI's sign-in
     extra: dict = field(default_factory=dict)
 
     def save(self) -> None:

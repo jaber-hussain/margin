@@ -628,3 +628,5 @@ button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1p
 .whose-f select, .whose-f input:not([type=checkbox]) { width: 100%; }
 .rule { display: flex; align-items: center; gap: 4px; }
 .rule .small { padding: 0 4px; }
+.ship { margin: 6px 0; }
+.ship b { font-size: 12px; }
