@@ -75,13 +75,13 @@ class Voice:
                 self.progress = {"state": "downloading", "label": label, "done_mb": got >> 20, "total_mb": total >> 20}
         os.replace(part, dest)
 
-    def quick_text(self, wav: Path, language: str = "auto", translate: bool = False) -> str:
+    def quick_text(self, wav: Path, language: str = "auto", translate: bool = False, prompt: str = "") -> str:
         """A short clip to text through the warm server; falls back to the one-off program."""
         try:
-            return self.quick.transcribe(wav, language, translate)
+            return self.quick.transcribe(wav, language, translate, prompt)
         except VoiceError as e:
             log.info("quick transcription fell back: %s", e)
-            return join(self.transcribe(wav, language, translate, timeout=120))
+            return join(self.transcribe(wav, language, translate, timeout=120, prompt=prompt))
 
     def setup(self, build: str = "gpu") -> None:
         """Download the program and the model (run in a thread; watch `progress`)."""
@@ -124,7 +124,8 @@ class Voice:
             pass
 
     # -------------------------------------------------------------- transcribe
-    def transcribe(self, wav: Path, language: str = "auto", translate: bool = False, timeout: int = 3600) -> list[dict]:
+    def transcribe(self, wav: Path, language: str = "auto", translate: bool = False, timeout: int = 3600,
+                   prompt: str = "") -> list[dict]:
         """[{start, end (seconds), text}] for a 16 kHz mono WAV."""
         exe, model = self.exe(), self.model()
         if not exe or not model:
@@ -135,6 +136,8 @@ class Voice:
                     "-oj", "-of", str(base), "-np", "-t", str(max(2, (os.cpu_count() or 4) - 2))]
             if translate:
                 args.append("-tr")
+            if prompt:
+                args += ["--prompt", prompt]
             try:
                 r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                    timeout=timeout, creationflags=NO_WINDOW, cwd=str(exe.parent))
@@ -256,7 +259,7 @@ class QuickServer:
                 time.sleep(0.3)
         return False
 
-    def transcribe(self, wav: Path, language: str = "auto", translate: bool = False) -> str:
+    def transcribe(self, wav: Path, language: str = "auto", translate: bool = False, prompt: str = "") -> str:
         import time
         import uuid
         if not self.ensure(wait=True):
@@ -264,6 +267,8 @@ class QuickServer:
         boundary = uuid.uuid4().hex
         fields = {"response_format": "json", "language": language if language in LANGUAGES else "auto",
                   "translate": "true" if translate else "false", "temperature": "0"}
+        if prompt:
+            fields["prompt"] = prompt
         body = b"".join(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode() for k, v in fields.items())
         body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n"
                  f"Content-Type: audio/wav\r\n\r\n").encode() + wav.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
@@ -278,6 +283,23 @@ class QuickServer:
             self.last = time.time()
         text = (data.get("text") or "").strip()
         return "" if text in ("[BLANK_AUDIO]", "[Music]") else text
+
+
+GLOSSARY = ("RAG, LLM, GPT, Claude, Ollama, Qwen, embeddings, vector database, pgvector, LangChain, FastAPI, Python, "
+            "API, chatbot, WhatsApp bot, fine-tuning, prompt, Upwork, LinkedIn, Fiverr, invoice, proposal, retainer, "
+            "milestone, deadline, client, standup, GitHub, pull request, deploy, Margin")
+
+
+def vocabulary(names: list[str]) -> str:
+    """Words Whisper should expect: your clients and projects, then common AI-engineering terms. Without them it
+    hears "RAG" as "rack" and "Pumpkindeal" as "pumpkin deal"."""
+    seen, words = set(), []
+    for n in names:
+        n = (n or "").strip()
+        if 2 < len(n) < 40 and n.lower() not in seen:
+            seen.add(n.lower())
+            words.append(n)
+    return (", ".join(words[:40]) + ". " if words else "") + GLOSSARY + "."
 
 
 def join(segs: list[dict]) -> str:

@@ -54,12 +54,13 @@ def calendar_title(store: Store, start: int, end: int) -> str:
 
 
 def process(store: Store, voice, ai, note_id: int, mic_wav: Path | None, sys_wav: Path | None, language: str = "auto",
-            ai_ready: bool = True) -> dict:
+            ai_ready: bool = True, prompt: str = "") -> dict:
     """Transcribe, summarise and create tasks for one recorded meeting. Updates the row as it goes."""
     note = store.get("meeting_notes", note_id)
     try:
-        you = voice.transcribe(mic_wav, language) if mic_wav and mic_wav.exists() else []
-        them = voice.transcribe(sys_wav, language) if sys_wav and sys_wav.exists() else []
+        kw = {"prompt": prompt} if prompt else {}
+        you = voice.transcribe(mic_wav, language, **kw) if mic_wav and mic_wav.exists() else []
+        them = voice.transcribe(sys_wav, language, **kw) if sys_wav and sys_wav.exists() else []
     except Exception as e:  # noqa: BLE001 - shown on the note
         store.update("meeting_notes", note_id, {"status": "failed", "error": f"Transcribing failed: {e}"})
         raise

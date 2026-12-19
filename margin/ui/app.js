@@ -273,6 +273,13 @@
     const b = e.target.closest("[data-voice]"); if (!b) return;
     S.voice = await api("POST", "/api/voice/setup", { build: b.dataset.voice }); renderVoiceSettings();
   });
+  $("b-voice-last").addEventListener("click", async () => {
+    const r = await api("GET", "/api/voice/last");
+    $("st-voice-last").innerHTML = r.audio
+      ? `<audio controls src="${r.audio}" style="width:100%;margin-top:6px"></audio><p class="muted tiny">Understood as: <b>${esc(r.text || "(nothing)")}</b> · ${esc(ago(r.at))}</p>
+         <p class="muted tiny">If the recording itself sounds bad, check the microphone in Windows Sound settings. If it sounds fine but the words are wrong, try picking your language above.</p>`
+      : `<p class="muted tiny">No clip yet. Hold Ctrl+Alt+R, or press the mic in the capture box, and say something.</p>`;
+  });
   $("st-voice-lang").addEventListener("change", (e) => api("POST", "/api/settings", { voice_language: e.target.value }).then(() => refresh()));
   $("st-voice-tr").addEventListener("change", (e) => api("POST", "/api/settings", { voice_translate: e.target.checked }).then(() => refresh()));
 

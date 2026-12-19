@@ -58,13 +58,45 @@ def test_silent_recording_and_no_ai(tmp_path):
     assert note["status"] == "done" and "Nothing was heard" in note["error"]
 
 
-def test_recorder_places_chunks_by_time():
+def _stream(chunks, rate=16000):
     st = recorder._Stream.__new__(recorder._Stream)
-    st.rate, st.channels, st.lock = 16000, 1, __import__("threading").Lock()
+    st.rate, st.channels, st.lock = rate, 1, __import__("threading").Lock()
+    st.chunks = chunks
+    return st
+
+
+def test_recorder_keeps_real_pauses():
     tone = (np.ones(16000, dtype=np.int16) * 1000).tobytes()
-    st.chunks = [(10.0, tone), (12.0, tone)]  # a 1-second gap of silence between two 1-second chunks
+    st = _stream([(10.0, tone), (12.0, tone)])  # a 1-second pause between two 1-second chunks
     a = st.samples(10.0, 13.0)
-    assert a.size == 48000 and a[:16000].min() == 1000 and a[16000:32000].max() == 0 and a[32000:].min() == 1000
+    assert a.size == 48000 and a[:16000].min() > 0 and a[16000:32000].max() == 0 and a[32000:].min() > 0
+
+
+def test_recorder_ignores_clock_jitter():
+    """Callback times wobble by milliseconds; every sample must still be there, in order, once."""
+    rng = np.random.default_rng(0)
+    chunks, pieces, t = [], [], 0.0
+    for i in range(100):
+        a = (np.arange(320) + i * 320).astype(np.int16)  # a ramp (0..31999): any overlap or gap breaks it
+        pieces.append(a)
+        chunks.append((t + rng.uniform(-0.006, 0.006), a.tobytes()))
+        t += 320 / 16000
+    st = _stream(chunks)
+    out = st.samples(0.0, t)
+    ramp = np.concatenate(pieces).astype(np.float32)
+    got = out[: ramp.size].astype(np.float32)
+    assert np.all(np.diff(got) > 0)  # strictly rising: nothing overwritten, no zeros inserted
+
+
+def test_resampling_keeps_speech_and_removes_high_hiss():
+    t = np.arange(48000) / 48000
+    voice_band = np.sin(2 * np.pi * 1000 * t) * 3000
+    hiss = np.sin(2 * np.pi * 13000 * t) * 3000  # too high for 16 kHz audio; unfiltered it would fold to 3 kHz
+    out = recorder.to_16k((voice_band + hiss).astype(np.float32), 48000).astype(np.float32)[2000:-2000]
+    spec = np.abs(np.fft.rfft(out))
+    f = np.fft.rfftfreq(out.size, 1 / 16000)
+    at = lambda hz: spec[np.argmin(np.abs(f - hz))]  # noqa: E731
+    assert at(1000) > 100 * at(3000)
 
 
 def test_speech_check():

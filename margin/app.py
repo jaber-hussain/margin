@@ -18,7 +18,7 @@ from logging.handlers import RotatingFileHandler
 
 from . import __version__
 from . import activity, billing, brain, calendar_sync, crm, focus, gitlog, insights, meetings, recorder
-from .voice import Voice, VoiceError, LANGUAGES as VOICE_LANGUAGES
+from .voice import Voice, VoiceError, LANGUAGES as VOICE_LANGUAGES, vocabulary
 from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
@@ -432,6 +432,20 @@ class Margin(ModulesMixin):
                 "language": self.cfg.voice_language, "translate": self.cfg.voice_translate,
                 "languages": [[k, v] for k, v in VOICE_LANGUAGES.items()]}
 
+    def _vocabulary(self) -> str:
+        names = []
+        for c in self.store.rows("clients"):
+            names += [c["company"], c["name"]] + [w.strip() for w in (c["match"] or "").split(",")]
+        return vocabulary(names)
+
+    def voice_last(self) -> dict:
+        import base64
+        wav = self.voice.dir / "last.wav"
+        if not wav.is_file():
+            return {"text": "", "audio": ""}
+        return {"text": self.store.get_kv("voice_last_text") or "", "at": int(wav.stat().st_mtime),
+                "audio": "data:audio/wav;base64," + base64.b64encode(wav.read_bytes()).decode()}
+
     def voice_setup(self, body: dict) -> dict:
         build = "cpu" if body.get("build") == "cpu" else "gpu"
         self.voice.setup_async(build)
@@ -458,18 +472,20 @@ class Margin(ModulesMixin):
             return {"text": "", "kind": None}
         parts = rec.stop()
         audio = parts.get("mic")
+        if audio is not None and audio.size:
+            # the last clip stays on this PC (overwritten each time) so you can hear what Margin heard
+            recorder.write_wav(self.voice.dir / "last.wav", audio)
+            self.store.set_kv("voice_last_text", "")
         if audio is None or not recorder.has_speech(audio, 0.3):
             if notify:
                 toast("🎙 Didn't hear anything", "Hold Ctrl+Alt+R while you speak, then let go.")
             return {"text": "", "kind": None, "error": "Didn't hear anything"}
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmp:
-            wav = recorder.write_wav(Path(tmp) / "voice.wav", audio)
-            try:
-                text = self.voice.quick_text(wav, self.cfg.voice_language, self.cfg.voice_translate)
-            except VoiceError as e:
-                raise ApiError(502, str(e))
+        wav = self.voice.dir / "last.wav"
+        try:
+            text = self.voice.quick_text(wav, self.cfg.voice_language, self.cfg.voice_translate, self._vocabulary())
+        except VoiceError as e:
+            raise ApiError(502, str(e))
+        self.store.set_kv("voice_last_text", text)
         if not text:
             return {"text": "", "kind": None, "error": "Couldn't make out any words"}
         res = self.capture_text(text, source="voice")
@@ -517,7 +533,8 @@ class Margin(ModulesMixin):
                 ready = self.cfg.ai_enabled and self._ai_ready()
                 if ready:
                     self._ai_jobs.add("meeting")
-                note = meetings.process(self.store, self.voice, self.ai, m["id"], mic, sysw, self.cfg.voice_language, ready)
+                note = meetings.process(self.store, self.voice, self.ai, m["id"], mic, sysw, self.cfg.voice_language, ready,
+                                        prompt=self._vocabulary())
                 n = sum(1 for a in json.loads(note["actions"] or "[]") if a.get("task_id"))
                 toast("📝 Meeting notes ready", (m["title"] or "Your call") + (f" · {n} task{'s' if n != 1 else ''} added" if n else ""),
                       on_click=self.pad.open)

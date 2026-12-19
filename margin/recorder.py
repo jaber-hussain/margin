@@ -57,26 +57,68 @@ class _Stream:
             pass
 
     def samples(self, t0: float, t1: float) -> np.ndarray:
-        """Mono 16 kHz int16 covering t0..t1, each chunk at its own time."""
-        n = max(0, int((t1 - t0) * self.rate))
-        out = np.zeros(n, dtype=np.float32)
+        """Mono 16 kHz int16. Chunks are joined in order; the callback times wobble by a few milliseconds, so
+        they're only used to put silence where the stream really paused (the PC's sound stops while nothing
+        plays). Placing every chunk by its time overlaps them and chops words."""
         with self.lock:
             chunks = list(self.chunks)
+        parts, pos = [], 0  # pos: samples written so far
         for t, data in chunks:
             a = np.frombuffer(data, dtype=np.int16).astype(np.float32)
             if self.channels > 1:
                 a = a.reshape(-1, self.channels).mean(axis=1)
-            i = int((t - t0) * self.rate)
-            if i >= n:
-                continue
-            if i < 0:
-                a, i = a[-i:], 0
-            k = min(len(a), n - i)
-            out[i:i + k] = a[:k]
-        if self.rate != RATE and n:
-            m = int(n * RATE / self.rate)
-            out = np.interp(np.linspace(0, n - 1, m), np.arange(n), out).astype(np.float32)
-        return np.clip(out, -32768, 32767).astype(np.int16)
+            want = int((t - t0) * self.rate)
+            if want - pos > self.rate * PAUSE:  # a real pause: keep the timeline right
+                parts.append(np.zeros(want - pos, dtype=np.float32))
+                pos = want
+            parts.append(a)
+            pos += a.size
+        end = int((t1 - t0) * self.rate)
+        if end > pos:
+            parts.append(np.zeros(end - pos, dtype=np.float32))
+        x = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+        return to_16k(x, self.rate)
+
+
+PAUSE = 0.25  # seconds: shorter differences between clock and samples are jitter, not silence
+
+
+def _lowpass_kernel(rate: int, cutoff: float = 7600.0, taps: int = 255) -> np.ndarray:
+    n = np.arange(taps) - (taps - 1) / 2
+    h = np.sinc(2 * cutoff / rate * n) * np.blackman(taps)
+    return (h / h.sum()).astype(np.float32)
+
+
+def _fft_filter(x: np.ndarray, h: np.ndarray, block: int = 1 << 18) -> np.ndarray:
+    """Overlap-add FFT convolution (fast even for an hour of audio), same length as x."""
+    m = h.size
+    nfft = 1 << int(np.ceil(np.log2(block + m - 1)))
+    H = np.fft.rfft(h, nfft)
+    out = np.zeros(x.size + m - 1, dtype=np.float32)
+    for i in range(0, x.size, block):
+        seg = x[i:i + block]
+        y = np.fft.irfft(np.fft.rfft(seg, nfft) * H, nfft)[: seg.size + m - 1]
+        out[i:i + y.size] += y.astype(np.float32)
+    d = (m - 1) // 2
+    return out[d:d + x.size]
+
+
+def to_16k(x: np.ndarray, rate: int) -> np.ndarray:
+    """Float samples at `rate` -> int16 at 16 kHz: filter out what 16 kHz can't hold (else it folds back into
+    the speech band and blurs consonants), resample, and lift a quiet microphone to a normal level."""
+    if x.size == 0:
+        return np.zeros(0, dtype=np.int16)
+    if rate != RATE:
+        x = _fft_filter(x, _lowpass_kernel(rate))
+        if rate % RATE == 0:
+            x = x[:: rate // RATE]
+        else:
+            m = int(x.size * RATE / rate)
+            x = np.interp(np.linspace(0, x.size - 1, m), np.arange(x.size), x).astype(np.float32)
+    peak = float(np.percentile(np.abs(x), 99.9)) if x.size else 0.0
+    if 0 < peak < 20000:
+        x = x * min(20.0, 20000 / peak)  # up to 20x louder, never clipping the speech
+    return np.clip(x, -32768, 32767).astype(np.int16)
 
 
 class Recorder:

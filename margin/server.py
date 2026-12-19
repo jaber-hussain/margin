@@ -53,6 +53,7 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", "/api/calendar/sync", lambda body: app.calendar_sync_now())
     add("GET", "/api/voice", lambda body: app.voice_state())
     add("POST", "/api/voice/setup", lambda body: app.voice_setup(body))
+    add("GET", "/api/voice/last", lambda body: app.voice_last())
     add("POST", "/api/voice/start", lambda body: app.voice_start())
     add("POST", "/api/voice/stop", lambda body: app.voice_stop(bool(body.get("notify"))))
     add("POST", "/api/meeting/start", lambda body: app.meeting_start(body))
