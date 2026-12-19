@@ -250,6 +250,14 @@ MIGRATIONS: list[str] = [
     );
     CREATE UNIQUE INDEX fx_rates_key ON fx_rates(day, base, quote);
     """,
+    # 7: day planner and board
+    """
+    ALTER TABLE tasks ADD COLUMN planned_day TEXT;            -- YYYY-MM-DD the task is planned for
+    ALTER TABLE tasks ADD COLUMN plan_order INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tasks ADD COLUMN estimate_min INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tasks ADD COLUMN doing INTEGER NOT NULL DEFAULT 0;  -- board: in progress
+    CREATE INDEX tasks_planned ON tasks(planned_day);
+    """,
 ]
 
 # Tables the generic CRUD helpers may touch, with the columns callers may set.
@@ -393,7 +401,8 @@ class Store:
         return self.get_task(tid)
 
     def update_task(self, tid: int, **fields) -> dict | None:
-        allowed = {k: v for k, v in fields.items() if k in ("title", "notes", "due_at", "remind_at", "repeat", "priority")}
+        allowed = {k: v for k, v in fields.items() if k in ("title", "notes", "due_at", "remind_at", "repeat", "priority",
+                                                            "planned_day", "plan_order", "estimate_min", "doing", "client_id")}
         if "remind_at" in allowed:
             allowed["remind_state"] = "pending" if allowed["remind_at"] else "none"
             allowed.setdefault("due_at", allowed["remind_at"])

@@ -302,13 +302,15 @@
   }
 
   function renderTasks(open) {
+    const pl = window.M && M.planner;
+    if (pl && pl.state.view !== "list") return pl.render($("v-tasks"), S);
     const scheduled = open.filter((t) => t.due_at && !t.repeat);
     const anytime = open.filter((t) => !t.due_at);
     const routines = open.filter((t) => t.repeat);
     const done = S.tasks.filter((t) => t.done_at);
     let html = group("Scheduled", scheduled) + group("Anytime", anytime) + group("Routines", routines) + group("Done recently", done);
     if (!open.length) html = `<div class="empty"><b>No open tasks.</b>Start with <code>todo: …</code> or press Tab in the box to pick Task.</div>` + html;
-    setHTML($("v-tasks"), html);
+    setHTML($("v-tasks"), (pl ? pl.seg() : "") + html);
   }
 
   function noteHTML(n) {
@@ -876,6 +878,8 @@
     $("st-phone").checked = st.phone_enabled;
     $("st-hide").checked = st.phone_hide_text;
     $("st-track").checked = st.tracking_enabled;
+    if (document.activeElement !== $("st-work-start")) $("st-work-start").value = st.work_start || "09:00";
+    if (document.activeElement !== $("st-work-end")) $("st-work-end").value = st.work_end || "18:00";
     $("st-inbox").checked = !!st.inbox_enabled;
     $("st-inbox-more").classList.toggle("hidden", !st.inbox_enabled);
     $("st-inbox-url").textContent = st.inbox_topic ? `${(st.ntfy_server || "https://ntfy.sh").replace(/\/$/, "")}/${st.inbox_topic}` : "";
@@ -945,6 +949,9 @@
   $("st-phone").addEventListener("change", (e) => api("POST", "/api/settings", { phone_enabled: e.target.checked }).then(() => refresh()));
   $("st-hide").addEventListener("change", (e) => api("POST", "/api/settings", { phone_hide_text: e.target.checked }).then(() => refresh()));
   $("st-track").addEventListener("change", (e) => api("POST", "/api/settings", { tracking_enabled: e.target.checked }).then(() => refresh()));
+  $("b-work-save").addEventListener("click", async () => {
+    await api("POST", "/api/settings", { work_start: $("st-work-start").value, work_end: $("st-work-end").value }); toastMsg("Work day saved"); refresh();
+  });
   $("st-inbox").addEventListener("change", (e) => api("POST", "/api/inbox", { enabled: e.target.checked }).then(() => refresh()));
   $("b-copy-inbox").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("st-inbox-url").textContent); toastMsg("Link copied"); } catch { toastMsg("Couldn't copy"); }

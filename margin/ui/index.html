@@ -194,6 +194,9 @@
     <h3 data-ic="clock">Activity timeline</h3>
     <p class="muted">Margin records which app and window is in front, every 2 seconds, so the Timeline tab can show your whole day. Nothing else is recorded: no keystrokes, no screenshots. Titles of password managers and private browser windows are hidden. It all stays on this PC and is deleted after 180 days.</p>
     <label class="row"><input type="checkbox" id="st-track"> Record my activity</label>
+    <div class="row gap" style="align-items:center"><span class="muted">Work day (for free hours in Plan)</span>
+      <input id="st-work-start" class="inline-in" style="width:64px" placeholder="09:00"> to <input id="st-work-end" class="inline-in" style="width:64px" placeholder="18:00">
+      <button class="small" id="b-work-save">Save</button></div>
 
     <h3 data-ic="code">Commits in your standup</h3>
     <p class="muted">Margin reads your own commits for the day (plain <code>git log</code>, your author email only) so the standup in Your day says what you shipped, with issue numbers, per client.</p>
@@ -264,5 +267,6 @@
 <script src="/icons.js"></script>
 <script src="/app.js"></script>
 <script src="/modules.js"></script>
+<script src="/planner.js"></script>
 </body>
 </html>

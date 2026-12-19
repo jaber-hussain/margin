@@ -49,6 +49,8 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", r"/api/notes/(\d+)/restore", lambda body, nid: app.store.restore_note(int(nid)))
 
     add("PATCH", r"/api/tasks/(\d+)", lambda body, tid: app.edit_task(int(tid), body))
+    add("POST", "/api/tasks/plan", lambda body: app.plan_day(body))
+    add("POST", r"/api/tasks/(\d+)/board", lambda body, tid: app.board_move(int(tid), str(body.get("column", ""))))
     add("POST", r"/api/tasks/(\d+)/done", lambda body, tid: app.task_done(int(tid), bool(body.get("done", True))))
     add("POST", r"/api/tasks/(\d+)/snooze", lambda body, tid: app.snooze(int(tid), int(body.get("minutes", 10))))
     add("DELETE", r"/api/tasks/(\d+)", lambda body, tid: app.delete_task(int(tid)))

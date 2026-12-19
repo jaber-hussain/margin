@@ -207,6 +207,8 @@ class Margin(ModulesMixin):
                 "placement": self.cfg.placement,
                 "island_autohide": self.cfg.island_autohide,
                 "ai_model": self.cfg.ai_model,
+                "work_start": self.cfg.work_start,
+                "work_end": self.cfg.work_end,
                 "inbox_enabled": self.cfg.inbox_enabled,
                 "inbox_topic": self.cfg.inbox_topic,
                 "git_roots": self.cfg.git_roots,
@@ -401,8 +403,47 @@ class Margin(ModulesMixin):
     def inbox_check(self) -> dict:
         return {"captured": self._inbox_tick(force=True)}
 
+    # -- day planner and board ------------------------------------------------------
+    def plan_day(self, body: dict) -> dict:
+        """Set the ordered list of tasks planned for a day; tasks taken out of it are unplanned."""
+        day = str(body.get("day", ""))
+        try:
+            datetime.strptime(day, "%Y-%m-%d")
+        except ValueError:
+            raise ApiError(400, "Bad day")
+        ids = [int(i) for i in body.get("ids", [])]
+        for old in self.store.q("SELECT id FROM tasks WHERE planned_day=? AND deleted_at IS NULL", (day,)):
+            if old["id"] not in ids:
+                self.store.update_task(old["id"], planned_day=None, plan_order=0)
+        for n, tid in enumerate(ids):
+            self.store.update_task(tid, planned_day=day, plan_order=n)
+        self.changed()
+        return {"day": day, "ids": ids}
+
+    def board_move(self, tid: int, column: str) -> dict:
+        if column not in ("todo", "doing", "done"):
+            raise ApiError(400, "Pick To do, Doing or Done")
+        t = self.store.get_task(tid)
+        if not t:
+            raise ApiError(404, "No such task")
+        if column == "done":
+            self.store.set_done(tid, True)
+            self.store.update_task(tid, doing=0)
+        else:
+            if t["done_at"]:
+                self.store.set_done(tid, False)
+            self.store.update_task(tid, doing=1 if column == "doing" else 0)
+        self.changed()
+        return self.store.get_task(tid)
+
     def edit_task(self, tid: int, body: dict) -> dict:
         fields = {k: body[k] for k in ("title", "notes", "priority") if k in body}
+        if "estimate_min" in body:
+            fields["estimate_min"] = max(0, min(24 * 60, int(body["estimate_min"] or 0)))
+        if "client_id" in body:
+            fields["client_id"] = int(body["client_id"]) if body["client_id"] not in (None, "", 0, "0") else None
+        if "planned_day" in body:
+            fields["planned_day"] = body["planned_day"] or None
         if body.get("clear_when"):
             fields.update(remind_at=None, due_at=None, repeat=None)
         elif body.get("when_text"):
@@ -460,6 +501,10 @@ class Margin(ModulesMixin):
         if "ai_model" in body:
             self.cfg.ai_model = str(body["ai_model"] or "")
             self.ai.model = self.cfg.ai_model
+        for key in ("work_start", "work_end"):
+            if key in body and re.match(r"^\d{1,2}:\d{2}$", str(body[key]).strip()):
+                h, m = str(body[key]).strip().split(":")
+                setattr(self.cfg, key, f"{int(h):02d}:{int(m):02d}")
         for key in ("phone_enabled", "phone_hide_text", "tracking_enabled", "ai_enabled", "island_autohide"):
             if key in body:
                 setattr(self.cfg, key, bool(body[key]))
