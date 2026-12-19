@@ -210,6 +210,17 @@
       if (x === "inv") return M.openInvoice(Number(b.dataset.id));
       const again = () => { loadClients(); M.refresh(true); return openClient(id); };
       try {
+        if (x === "timesheet") {
+          $("cl-pay").innerHTML = `<div class="row gap" style="margin-top:6px"><select id="ts-period" class="inline-in">
+            <option value="last_week">Last week</option><option value="week">This week</option>
+            <option value="last_month">Last month</option><option value="month">This month</option></select>
+            <button class="small primary" data-x="ts-go" data-f="html">Open printable (PDF)</button><button class="small" data-x="ts-go" data-f="csv">CSV</button></div>`;
+          return;
+        }
+        if (x === "ts-go") {
+          const r = await api("POST", "/api/timesheet", { client_id: id, period: $("ts-period").value, format: b.dataset.f });
+          return toastMsg(`${r.hours} h over ${r.days} day${r.days === 1 ? "" : "s"} · opened ${r.path.split("\\").pop()}`);
+        }
         if (x === "rule-del") { await api("DELETE", `/api/hour-rules/${b.dataset.id}`); toastMsg("Rule forgotten"); return again(); }
         if (x === "add-word") { await api("POST", `/api/clients/${id}/match`, { word: b.dataset.w }); toastMsg(`Counting “${b.dataset.w}” for ${c.company || c.name}`); return again(); }
         if (x === "salary") { await api("POST", `/api/clients/${id}/salary`, {}); toastMsg("Salary logged · added to earnings"); return again(); }
@@ -261,6 +272,7 @@
     if (b.can_invoice_hours) actions += `<button class="small primary" data-x="hours-invoice">Invoice this month's hours</button>`;
     if (b.can_log_salary) actions += `<button class="small primary" data-x="salary">Salary received</button>`;
     actions += `<button class="small" data-x="pay">${b.platform ? "Log Upwork payment" : "Log payment"}</button>`;
+    actions += `<button class="small ghost" data-x="timesheet">${ic("file")}Timesheet</button>`;
     let ms = "";
     if (b.uses_milestones) {
       ms = `<div class="group"><h4>Milestones</h4>${b.milestones.map((m) => {

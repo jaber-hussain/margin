@@ -9,7 +9,7 @@ import os
 import re
 import time
 
-from . import billing, brain, crm, fx, toolkit
+from . import billing, brain, crm, fx, timesheet, toolkit
 from .ai import AIError
 from .config import DATA_DIR
 from .db import now_ts
@@ -380,6 +380,38 @@ class ModulesMixin:
     def invoice_delete(self, iid: int, undo: bool = False) -> None:
         crm.delete_invoice(self.store, iid, undo)
         self.changed()
+
+    def timesheet_export(self, body: dict) -> dict:
+        c = self.store.get("clients", int(body.get("client_id") or 0))
+        if not c or c["deleted_at"]:
+            raise ApiError(404, "No such client")
+        period = body.get("period", "last_week")
+        choices = timesheet.periods()
+        if period not in choices:
+            raise ApiError(400, "Pick a week or a month")
+        first, after = choices[period]
+
+        def explained(day: str):
+            return (self._explained(day) or {}).get("result")
+
+        def shipped(day: str) -> list[str]:
+            if not self.cfg.git_roots:
+                return []
+            name = c["company"] or c["name"]
+            return next((g["items"] for g in self.shipped(day)["groups"] if g["client"] == name), [])
+
+        ts = timesheet.build(self.store, c, first, after, explained, shipped)
+        fmt = "csv" if body.get("format") == "csv" else "html"
+        safe = re.sub(r"[^A-Za-z0-9_-]+", "-", ts["client"]).strip("-") or "client"
+        out = DATA_DIR / "timesheets" / f"timesheet-{safe}-{ts['first']}-to-{ts['last']}.{fmt}"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if fmt == "csv":
+            out.write_text(timesheet.to_csv(ts), encoding="utf-8", newline="")
+        else:
+            out.write_text(timesheet.to_html(ts, self.profile()), encoding="utf-8")
+        if body.get("open", True):
+            os.startfile(str(out))
+        return {"path": str(out), "hours": ts["total_hours"], "days": len(ts["days"])}
 
     def invoice_open(self, iid: int) -> dict:
         inv = self.store.get("invoices", iid)
