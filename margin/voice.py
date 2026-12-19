@@ -27,8 +27,13 @@ BUILDS = {
     "gpu": (f"https://github.com/ggml-org/whisper.cpp/releases/download/{RELEASE}/whisper-bin-win-cuda-12.4.0-x64.zip", 701),
     "cpu": (f"https://github.com/ggml-org/whisper.cpp/releases/download/{RELEASE}/whisper-bin-x64.zip", 8),
 }
-MODEL = ("ggml-large-v3-turbo-q5_0.bin",
-         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin", 547)
+_HF = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
+# "best": the full large-v3 (much better with accents and short phrases; fine on an NVIDIA GPU).
+# "fast": large-v3-turbo (a cut-down decoder; quicker on a CPU, but it mishears more).
+MODELS = {
+    "best": ("ggml-large-v3-q5_0.bin", _HF + "ggml-large-v3-q5_0.bin", 1031, "large-v3 (most accurate)"),
+    "fast": ("ggml-large-v3-turbo-q5_0.bin", _HF + "ggml-large-v3-turbo-q5_0.bin", 547, "large-v3-turbo (fast)"),
+}
 LANGUAGES = {"auto": "Detect (English or Urdu)", "en": "English", "ur": "Urdu"}
 
 
@@ -52,12 +57,22 @@ class Voice:
         return None
 
     def model(self) -> Path | None:
-        p = self.dir / MODEL[0]
-        return p if p.is_file() and p.stat().st_size > 100 * 1024 * 1024 else None
+        """The most accurate model that's here (a half-downloaded file never counts: it ends in .part)."""
+        for key in ("best", "fast"):
+            p = self.dir / MODELS[key][0]
+            if p.is_file() and p.stat().st_size > 100 * 1024 * 1024:
+                return p
+        return None
+
+    def model_key(self) -> str:
+        m = self.model()
+        return next((k for k, v in MODELS.items() if m and m.name == v[0]), "")
 
     def status(self) -> dict:
         kind = (self.dir / "build.txt").read_text().strip() if (self.dir / "build.txt").is_file() else ""
-        return {"ready": bool(self.exe() and self.model()), "build": kind, **self.progress}
+        key = self.model_key()
+        return {"ready": bool(self.exe() and self.model()), "build": kind, "model": key,
+                "model_label": MODELS[key][3] if key else "", **self.progress}
 
     # -------------------------------------------------------------- setup
     def _download(self, url: str, dest: Path, label: str, size_mb: int) -> None:
@@ -101,8 +116,11 @@ class Voice:
                 zf.extractall(self.dir / "bin")
             z.unlink()
             (self.dir / "build.txt").write_text(build)
-            if not self.model():
-                self._download(MODEL[1], self.dir / MODEL[0], "speech model", MODEL[2])
+            want = "best" if build == "gpu" else "fast"
+            if self.model_key() != want and not (want == "fast" and self.model()):
+                name, url, mb, _ = MODELS[want]
+                self._download(url, self.dir / name, "speech model", mb)
+                self.quick.stop()  # pick up the new model
             if not self.exe():
                 raise VoiceError("The download didn't contain whisper-cli.exe")
             self.progress = {"state": "done"}
@@ -112,6 +130,24 @@ class Voice:
             raise VoiceError(str(e)) from e
         finally:
             self._lock.release()
+
+    def upgrade(self) -> None:
+        """Get the most accurate model (run in a thread; watch `progress`)."""
+        if not self._lock.acquire(blocking=False):
+            raise VoiceError("Setup is already running")
+        try:
+            name, url, mb, _ = MODELS["best"]
+            self._download(url, self.dir / name, "more accurate speech model", mb)
+            self.quick.stop()  # the next clip starts the server with the new model
+            self.progress = {"state": "done"}
+        except OSError as e:
+            self.progress = {"state": "error", "error": str(e)}
+        finally:
+            self._lock.release()
+
+    def upgrade_async(self) -> None:
+        self.progress = {"state": "starting"}
+        threading.Thread(target=self.upgrade, daemon=True, name="voice-upgrade").start()
 
     def setup_async(self, build: str) -> None:
         self.progress = {"state": "starting"}
@@ -230,8 +266,11 @@ class QuickServer:
         import time
         with self.lock:
             self.last = time.time()
+            if self.proc is not None and self.proc.poll() is None and getattr(self, "model", None) != self.voice.model():
+                self._stop()  # a better model arrived: restart with it
             if self.proc is None or self.proc.poll() is not None:
                 exe, model = self.voice.exe(), self.voice.model()
+                self.model = model
                 server = exe.parent / "whisper-server.exe" if exe else None
                 if not server or not server.is_file() or not model:
                     return False

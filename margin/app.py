@@ -446,6 +446,10 @@ class Margin(ModulesMixin):
         return {"text": self.store.get_kv("voice_last_text") or "", "at": int(wav.stat().st_mtime),
                 "audio": "data:audio/wav;base64," + base64.b64encode(wav.read_bytes()).decode()}
 
+    def voice_upgrade(self) -> dict:
+        self.voice.upgrade_async()
+        return self.voice_state()
+
     def voice_setup(self, body: dict) -> dict:
         build = "cpu" if body.get("build") == "cpu" else "gpu"
         self.voice.setup_async(build)

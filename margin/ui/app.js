@@ -258,7 +258,9 @@
       if (!voicePoll) voicePoll = setInterval(async () => { S.voice = await api("GET", "/api/voice"); renderVoiceSettings(); }, 2000);
     } else {
       clearInterval(voicePoll); voicePoll = null;
-      if (v.ready) html = `<p class="muted tiny">Ready · ${v.build === "cpu" ? "CPU" : "GPU"} build with the large-v3-turbo model.</p>`;
+      if (v.ready) html = `<p class="muted tiny">Ready · ${v.build === "cpu" ? "CPU" : "GPU"} build · ${esc(v.model_label || "")}</p>`
+        + (v.model === "fast" && v.build !== "cpu" ? `<div class="row gap"><button class="small primary" data-voice="upgrade">Use the more accurate model (1.1 GB)</button></div>
+          <p class="muted tiny">The fast model mishears accents and short phrases more often. The accurate one runs well on your NVIDIA card.</p>` : "");
       else html = `${v.state === "error" ? `<p class="warn tiny">Setup stopped: ${esc(v.error || "")}</p>` : ""}
         <div class="row gap"><button class="small primary" data-voice="gpu">Set up on the GPU (1.2 GB download)</button><button class="small" data-voice="cpu">CPU only (560 MB)</button></div>
         <p class="muted tiny">The GPU version is much faster on your NVIDIA card. Downloads come from the official whisper.cpp releases.</p>`;
@@ -271,7 +273,8 @@
   }
   $("st-voice-setup").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-voice]"); if (!b) return;
-    S.voice = await api("POST", "/api/voice/setup", { build: b.dataset.voice }); renderVoiceSettings();
+    S.voice = b.dataset.voice === "upgrade" ? await api("POST", "/api/voice/upgrade") : await api("POST", "/api/voice/setup", { build: b.dataset.voice });
+    renderVoiceSettings();
   });
   $("b-voice-last").addEventListener("click", async () => {
     const r = await api("GET", "/api/voice/last");

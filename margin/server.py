@@ -54,6 +54,7 @@ def build_routes(app: "Margin") -> list[Route]:
     add("GET", "/api/voice", lambda body: app.voice_state())
     add("POST", "/api/voice/setup", lambda body: app.voice_setup(body))
     add("GET", "/api/voice/last", lambda body: app.voice_last())
+    add("POST", "/api/voice/upgrade", lambda body: app.voice_upgrade())
     add("POST", "/api/voice/start", lambda body: app.voice_start())
     add("POST", "/api/voice/stop", lambda body: app.voice_stop(bool(body.get("notify"))))
     add("POST", "/api/meeting/start", lambda body: app.meeting_start(body))
