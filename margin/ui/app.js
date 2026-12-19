@@ -876,6 +876,9 @@
     $("st-phone").checked = st.phone_enabled;
     $("st-hide").checked = st.phone_hide_text;
     $("st-track").checked = st.tracking_enabled;
+    $("st-inbox").checked = !!st.inbox_enabled;
+    $("st-inbox-more").classList.toggle("hidden", !st.inbox_enabled);
+    $("st-inbox-url").textContent = st.inbox_topic ? `${(st.ntfy_server || "https://ntfy.sh").replace(/\/$/, "")}/${st.inbox_topic}` : "";
     if (document.activeElement !== $("st-git-roots")) $("st-git-roots").value = (st.git_roots || []).join("\n");
     $("st-git-status").textContent = st.git_available ? "" : "Git isn't installed, so no commits can be read.";
     $("st-github").checked = !!st.github_enabled;
@@ -942,6 +945,16 @@
   $("st-phone").addEventListener("change", (e) => api("POST", "/api/settings", { phone_enabled: e.target.checked }).then(() => refresh()));
   $("st-hide").addEventListener("change", (e) => api("POST", "/api/settings", { phone_hide_text: e.target.checked }).then(() => refresh()));
   $("st-track").addEventListener("change", (e) => api("POST", "/api/settings", { tracking_enabled: e.target.checked }).then(() => refresh()));
+  $("st-inbox").addEventListener("change", (e) => api("POST", "/api/inbox", { enabled: e.target.checked }).then(() => refresh()));
+  $("b-copy-inbox").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("st-inbox-url").textContent); toastMsg("Link copied"); } catch { toastMsg("Couldn't copy"); }
+  });
+  $("b-inbox-check").addEventListener("click", async () => {
+    const r = await api("POST", "/api/inbox/check"); toastMsg(r.captured ? `Added ${r.captured} from your phone` : "Nothing new from your phone"); refresh(true);
+  });
+  $("b-inbox-new").addEventListener("click", async () => {
+    await api("POST", "/api/inbox", { new_topic: true }); toastMsg("New link made. Add the new one to your phone."); refresh();
+  });
   $("b-git-save").addEventListener("click", async () => {
     await api("POST", "/api/settings", { git_roots: $("st-git-roots").value }); toastMsg("Folders saved"); refresh();
   });

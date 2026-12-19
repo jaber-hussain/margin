@@ -156,6 +156,18 @@
       <span class="muted" id="st-phone-status"></span>
     </div>
     <p class="muted tiny">The topic works like a password. Anyone who knows it can read the pushes, so keep it private.</p>
+    <div class="sub-h">From your phone to Margin</div>
+    <p class="muted tiny">Send a note, task or reminder from your phone, like "call Ahmed friday 4pm" or "lead: Sara, support bot, upwork, $1500". Margin picks it up within a minute, or when the PC is next on (ntfy keeps messages for about 12 hours).</p>
+    <label class="row"><input type="checkbox" id="st-inbox"> Let my phone send things to Margin</label>
+    <div id="st-inbox-more" class="hidden">
+      <ol class="steps">
+        <li>On the iPhone, open this link in Safari, then Share → <b>Add to Home Screen</b>:</li>
+      </ol>
+      <div class="topic"><code id="st-inbox-url"></code><button class="small" id="b-copy-inbox">Copy</button></div>
+      <ol class="steps" start="2"><li>Type in the box at the bottom of that page and send. It shows up in Margin.</li></ol>
+      <div class="row gap"><button class="small" id="b-inbox-check">Check now</button><button class="small ghost" id="b-inbox-new" title="Use if the link leaked">New link</button></div>
+      <p class="muted tiny">This link works like a password too: anyone with it can add items to your Margin.</p>
+    </div>
 
     <h3 data-ic="sparkles">Local AI</h3>
     <p class="muted">Runs on your GPU through Ollama. Nothing is sent to the internet. It reads what you type, explains your day, writes your morning brief and answers questions that start with <code>?</code>.</p>

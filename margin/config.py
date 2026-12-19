@@ -52,6 +52,8 @@ class Config:
     ntfy_topic: str = ""
     phone_enabled: bool = True
     phone_hide_text: bool = False
+    inbox_enabled: bool = False  # let the phone send notes, tasks and reminders to Margin
+    inbox_topic: str = ""         # a second, private ntfy topic just for that
     timezone: str = ""  # IANA name; empty = use local offset
     # Activity trail
     tracking_enabled: bool = True

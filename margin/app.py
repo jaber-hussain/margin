@@ -207,6 +207,8 @@ class Margin(ModulesMixin):
                 "placement": self.cfg.placement,
                 "island_autohide": self.cfg.island_autohide,
                 "ai_model": self.cfg.ai_model,
+                "inbox_enabled": self.cfg.inbox_enabled,
+                "inbox_topic": self.cfg.inbox_topic,
                 "git_roots": self.cfg.git_roots,
                 "git_available": bool(gitlog.git_exe()),
                 "github_enabled": self.cfg.github_enabled,
@@ -336,6 +338,68 @@ class Margin(ModulesMixin):
                 item = self.store.add_task(g.title, due_at=ts, remind_at=ts, repeat=g.repeat)
         self.changed()
         return {"kind": g.kind, "item": item}
+
+    # -- capture from the phone -----------------------------------------------------
+    _inbox_last = 0.0
+
+    def _inbox_tick(self, force: bool = False) -> int:
+        """Pick up messages sent from the phone (every minute) and capture each one like typed text."""
+        if not (self.cfg.inbox_enabled and self.cfg.inbox_topic):
+            return 0
+        if not force and time.time() - self._inbox_last < 60:
+            return 0
+        self._inbox_last = time.time()
+        since = self.store.get_kv("inbox_since") or str(int(time.time()) - 600)
+        try:
+            msgs = self._phone().poll(self.cfg.inbox_topic, since)
+        except PhoneError as e:
+            log.info("phone inbox: %s", e)
+            return 0
+        n = 0
+        for m in msgs:
+            self.store.set_kv("inbox_since", m["id"])  # never capture the same message twice
+            text = " ".join(x for x in (m["title"], m["message"]) if x).strip()
+            if not text:
+                continue
+            try:
+                res = self.capture_text(text, source="phone")
+            except Exception as e:  # one bad message must not stop the rest
+                log.warning("phone capture failed for %r: %s", text[:60], e)
+                continue
+            n += 1
+            item = res.get("item") or {}
+            toast("📱 From your phone", f"{res['kind'].title()}: {item.get('title') or item.get('name') or text[:80]}",
+                  on_click=self.pad.open)
+        if n:
+            self.pad.push_js("window.margin && margin.refresh(true)")
+        return n
+
+    def capture_text(self, text: str, source: str = "") -> dict:
+        """Capture text that arrived without the pad's preview (phone): let the AI read it first if it can,
+        and save a reminder without a time as a task instead of refusing it."""
+        try:
+            if self.cfg.ai_enabled and self._ai_ready(background=True):
+                self.capture_ai(text)
+        except Exception as e:
+            log.info("AI read of a %s capture skipped: %s", source or "remote", e)
+        try:
+            return self.capture(text, None)
+        except ApiError:
+            return self.capture(text, "task")
+
+    def inbox_settings(self, body: dict) -> dict:
+        if body.get("new_topic") or (body.get("enabled") and not self.cfg.inbox_topic):
+            self.cfg.inbox_topic = "margin-in-" + secrets.token_urlsafe(18).replace("_", "x").replace("-", "y").lower()
+            self.store.set_kv("inbox_since", str(int(time.time())))
+        if "enabled" in body:
+            self.cfg.inbox_enabled = bool(body["enabled"])
+            if self.cfg.inbox_enabled:
+                self.store.set_kv("inbox_since", self.store.get_kv("inbox_since") or str(int(time.time())))
+        self.cfg.save()
+        return {"enabled": self.cfg.inbox_enabled, "topic": self.cfg.inbox_topic}
+
+    def inbox_check(self) -> dict:
+        return {"captured": self._inbox_tick(force=True)}
 
     def edit_task(self, tid: int, body: dict) -> dict:
         fields = {k: body[k] for k in ("title", "notes", "priority") if k in body}
@@ -506,6 +570,10 @@ class Margin(ModulesMixin):
             except Exception:
                 log.exception("daily rates failed")
             try:
+                self._inbox_tick()
+            except Exception:
+                log.exception("phone inbox failed")
+            try:
                 self.index_tick()
             except Exception:
                 log.exception("search index failed")
@@ -546,8 +614,10 @@ class Margin(ModulesMixin):
         now = datetime.now().astimezone()
         result = brain.ai_capture(self.ai, text, now)
         rules = guess(text, now=now)
-        if rules.kind == "reminder" and rules.when and (result is None or result["kind"] != "reminder"):
-            # The rules saw a clear day/time the model missed: keep the model's cleaner title, use the rule's time.
+        if rules.kind == "reminder" and rules.when and (result is None or result["kind"] != "reminder"
+                                                         or result.get("when") != int(rules.when.timestamp())):
+            # The rules saw a clear day/time: they read dates exactly, the model sometimes counts days wrong
+            # ("tuesday" -> Wednesday). Keep the model's cleaner title, use the rule's time.
             ts = int(rules.when.timestamp())
             result = {"kind": "reminder", "title": (result or {}).get("title") or rules.title, "when": ts,
                       "repeat": rules.repeat, "repeat_label": rules.to_dict()["repeat_label"]}

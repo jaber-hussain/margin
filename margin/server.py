@@ -112,6 +112,8 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", "/api/backup/offsite/now", lambda body: app.offsite_now())
     add("GET", "/api/backups", lambda body: app.backups_list())
     add("POST", "/api/restore", lambda body: app.restore_stage(body))
+    add("POST", "/api/inbox", lambda body: app.inbox_settings(body))
+    add("POST", "/api/inbox/check", lambda body: app.inbox_check())
     add("POST", "/api/fx", lambda body: app.fx_set(body))
     add("POST", "/api/fx/fetch", lambda body: app.fx_fetch())
 

@@ -17,6 +17,7 @@ import json
 import logging
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 log = logging.getLogger("margin.phone")
@@ -82,6 +83,22 @@ class Phone:
     def test(self) -> dict:
         return self.publish(f"margin-test-{int(time.time())}", "Margin is connected",
                            "Reminders from your PC will show up here.", priority=3, tags=["white_check_mark"])
+
+    def poll(self, topic: str, since: str) -> list[dict]:
+        """Messages sent to `topic` after `since` (a message id, or a unix time), oldest first.
+        ntfy.sh keeps messages for about 12 hours, so ones sent while the PC was off still arrive."""
+        url = f"{self.server}/{urllib.parse.quote(topic)}/json?poll=1&since={urllib.parse.quote(since)}"
+        raw = self._request("GET", url).decode("utf-8", "replace")
+        out = []
+        for line in raw.splitlines():
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if m.get("event") == "message" and (m.get("message") or m.get("title")):
+                out.append({"id": m["id"], "time": int(m.get("time") or 0), "title": m.get("title", ""),
+                            "message": m.get("message", "")})
+        return sorted(out, key=lambda m: m["time"])
 
     @property
     def subscribe_url(self) -> str:
