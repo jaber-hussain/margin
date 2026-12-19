@@ -280,6 +280,10 @@ fn refresh_effects(app: &AppHandle) {
     };
     let dark = *s.dark.lock().unwrap();
     if let Some(w) = pad(app) {
+        // Windows 11 draws its own frosted material behind the window (it ignores a custom tint colour) and
+        // picks the light or dark version from the window's theme: keep that in step with Margin's theme, or
+        // a dark pad sits on light frost and turns muddy grey. The Clear..Tinted strength lives in the page.
+        let _ = w.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
         if !glass || (island && (mode == "strip" || mode == "tucked")) {
             let _ = w.set_effects(None::<tauri::utils::config::WindowEffectsConfig>);
         } else {
