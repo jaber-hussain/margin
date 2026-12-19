@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
 from . import __version__
-from . import activity, billing, brain, crm
+from . import activity, billing, brain, crm, insights
 from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
@@ -588,6 +588,13 @@ class Margin(ModulesMixin):
             days.append((label, self.activity_day(d), (self._explained(d) or {}).get("result")))
         all_tasks = self.store.list_tasks(include_done_since=now_ts() - 14 * 86400)
         ctx = brain.build_ask_context(question, now, self.store.list_notes(), all_tasks, days)
+        try:  # clients, money and hours, with every number worked out in code
+            facts = insights.business_facts(self.store, datetime.now(), target_rate=self._target_rate())
+            biz = insights.business_context(question, facts)
+            # the model reads ~8k tokens: keep the facts whole and trim the oldest activity instead
+            ctx = biz + "\n\n" + ctx[:max(8000, 22000 - len(biz))]
+        except Exception as e:  # never let a bad record break the question
+            log.warning("business context skipped: %s", e)
         try:
             if self.search_index.ready():
                 if self.search_index.count == 0:
