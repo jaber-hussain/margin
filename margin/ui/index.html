@@ -78,6 +78,7 @@
   </section>
 
   <section id="aisetup"></section>
+  <section id="focus"></section>
   <section id="brief"></section>
   <section id="weekly"></section>
   <section id="alerts"></section>
@@ -194,6 +195,8 @@
     <h3 data-ic="clock">Activity timeline</h3>
     <p class="muted">Margin records which app and window is in front, every 2 seconds, so the Timeline tab can show your whole day. Nothing else is recorded: no keystrokes, no screenshots. Titles of password managers and private browser windows are hidden. It all stays on this PC and is deleted after 180 days.</p>
     <label class="row"><input type="checkbox" id="st-track"> Record my activity</label>
+    <label class="field">Distractions during a focus block (words in the window title or app, comma separated) <textarea id="st-distract" rows="2"></textarea></label>
+    <button class="small" id="b-distract-save">Save distractions</button>
     <div class="row gap" style="align-items:center"><span class="muted">Work day (for free hours in Plan)</span>
       <input id="st-work-start" class="inline-in" style="width:64px" placeholder="09:00"> to <input id="st-work-end" class="inline-in" style="width:64px" placeholder="18:00">
       <button class="small" id="b-work-save">Save</button></div>

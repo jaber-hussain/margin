@@ -40,6 +40,7 @@
       <select data-pl="est" data-tid="${t.id}" class="pl-est" title="How long it takes">${EST.map((m) => `<option value="${m}" ${m === (t.estimate_min || 0) ? "selected" : ""}>${m ? mins(m) : "–"}</option>`).join("")}</select>
       <button class="small ghost" data-pl="up" data-tid="${t.id}" ${i === 0 ? "disabled" : ""} title="Earlier">↑</button>
       <button class="small ghost" data-pl="down" data-tid="${t.id}" ${i === n - 1 ? "disabled" : ""} title="Later">↓</button>
+      <button class="small ghost" data-pl="focus" data-tid="${t.id}" title="Focus on this for 25 minutes">▶</button>
       <button class="small ghost" data-pl="done" data-tid="${t.id}" title="Done">✓</button>
       <button class="small ghost" data-pl="unplan" data-tid="${t.id}" title="Take off the plan">×</button></div>`;
   }
@@ -146,6 +147,7 @@
         [ids[i], ids[j]] = [ids[j], ids[i]];
         return savePlan(day, ids);
       }
+      if (a === "focus") return M.startFocus(tid, 25);
       if (a === "done") { await api("POST", `/api/tasks/${tid}/done`, { done: true }); toastMsg("Done"); return M.refresh(true); }
       if (a === "col") { await api("POST", `/api/tasks/${tid}/board`, { column: b.dataset.c }); return M.refresh(true); }
       if (a === "badd") {

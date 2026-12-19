@@ -56,6 +56,7 @@ class Config:
     inbox_topic: str = ""         # a second, private ntfy topic just for that
     timezone: str = ""  # IANA name; empty = use local offset
     # Activity trail
+    distractions: str = ""      # words for sites/apps that pull you off a focus block ("" = the usual ones)
     work_start: str = "09:00"   # your work day, for "free hours" in the day planner
     work_end: str = "18:00"
     tracking_enabled: bool = True

@@ -665,3 +665,13 @@ button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1p
 .bd-move { display: flex; justify-content: space-between; margin-top: 3px; }
 .bd-move button { border: 0; background: transparent; color: var(--text-3); cursor: pointer; padding: 0 3px; font: inherit; }
 .bd-move button:hover { color: var(--text); }
+/* focus block */
+.focus-card { background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: var(--r); padding: 8px 10px; margin-bottom: 10px; }
+.focus-card.done { background: var(--surface); border-color: var(--line); }
+.focus-card svg { color: var(--accent); flex: none; }
+.focus-card .ft { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.focus-card .fl { font-variant-numeric: tabular-nums; font-size: 15px; }
+.ftrack { height: 3px; background: var(--line); border-radius: 2px; margin-top: 6px; overflow: hidden; }
+.ftrack i { display: block; height: 100%; background: var(--accent); width: 0; transition: width 1s linear; }
+.task .tools.show { opacity: 1; }
+.task .tools [data-act="focus-go"] { font-size: 11px; padding: 0 6px; margin-left: 4px; border: 1px solid var(--line); border-radius: 6px; width: auto; }

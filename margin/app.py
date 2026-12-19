@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
 from . import __version__
-from . import activity, billing, brain, crm, gitlog, insights
+from . import activity, billing, brain, crm, focus, gitlog, insights
 from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
@@ -159,6 +159,10 @@ class Margin(ModulesMixin):
                 self.engine.tick()
             except Exception:
                 log.exception("engine tick failed")
+            try:
+                self._focus_tick()
+            except Exception:
+                log.exception("focus check failed")
             if time.time() - last_backup_check > 3600:
                 last_backup_check = time.time()
                 try:
@@ -207,6 +211,7 @@ class Margin(ModulesMixin):
                 "placement": self.cfg.placement,
                 "island_autohide": self.cfg.island_autohide,
                 "ai_model": self.cfg.ai_model,
+                "distractions": self.cfg.distractions or focus.DEFAULT_DISTRACTIONS,
                 "work_start": self.cfg.work_start,
                 "work_end": self.cfg.work_end,
                 "inbox_enabled": self.cfg.inbox_enabled,
@@ -231,6 +236,9 @@ class Margin(ModulesMixin):
             "ai": {**self.ai_status, "enabled": self.cfg.ai_enabled, "busy": sorted(self._ai_jobs)},
             "ai_setup": self.ai_setup.status(),
             "brief": self._brief_today(),
+            "focus": focus.active(self.store),
+            "focus_last": self.store.one("SELECT * FROM focus_sessions WHERE end_ts IS NOT NULL AND end_ts > ? "
+                                         "ORDER BY end_ts DESC LIMIT 1", (now_ts() - 600,)),
             "weekly": self._weekly_latest_unseen(),
             "followups": [{"id": c["id"], "name": c["name"], "company": c["company"], "stage": c["stage_label"],
                            "last_contact": c["last_contact"]} for c in crm.followups(self.store)],
@@ -403,6 +411,57 @@ class Margin(ModulesMixin):
     def inbox_check(self) -> dict:
         return {"captured": self._inbox_tick(force=True)}
 
+    # -- focus blocks -----------------------------------------------------------------
+    _focus_nudged = 0.0
+
+    def _distractions(self) -> list[str]:
+        return focus.words(self.cfg.distractions or focus.DEFAULT_DISTRACTIONS)
+
+    def focus_start(self, body: dict) -> dict:
+        if focus.active(self.store):
+            raise ApiError(409, "A focus block is already running")
+        minutes = int(body.get("minutes") or 25)
+        if minutes not in (25, 50):
+            minutes = max(5, min(120, minutes))
+        tid = int(body["task_id"]) if body.get("task_id") else None
+        task = self.store.get_task(tid) if tid else None
+        title = (task or {}).get("title") or str(body.get("title") or "Focus")
+        fs = focus.start(self.store, tid, title, minutes)
+        self._focus_nudged = 0.0
+        self.changed()
+        return fs
+
+    def focus_stop(self) -> dict | None:
+        fs = focus.active(self.store)
+        if not fs:
+            return None
+        res = focus.finish(self.store, fs, self._distractions())
+        self.changed()
+        return res
+
+    def _focus_tick(self) -> None:
+        """Every few seconds: end a block whose time is up, and nudge if you've drifted for a while."""
+        fs = focus.active(self.store)
+        if not fs:
+            return
+        now = time.time()
+        if now >= fs["planned_end"]:
+            res = focus.finish(self.store, fs, self._distractions())
+            toast("🎯 Focus block done", f"{fs['title']}: {round(res['focused'] / 60)} min focused, "
+                  f"{round(res['drifted'] / 60)} min drifted", on_click=self.pad.open)
+            self.pad.push_js("window.margin && margin.refresh(true)")
+            return
+        cur = self.tracker.cur if self.tracker else None
+        if not cur or cur["key"][0] != "active":
+            return
+        _, exe, title = cur["key"]
+        if (focus.is_distraction(f"{exe} {title}", self._distractions()) and now - cur["start"] >= focus.NUDGE_AFTER
+                and now - self._focus_nudged >= focus.NUDGE_EVERY):
+            self._focus_nudged = now
+            self.store.update("focus_sessions", fs["id"], {"nudges": fs["nudges"] + 1})
+            left = max(1, round((fs["planned_end"] - now) / 60))
+            toast("🎯 Back to your focus block?", f"{fs['title']} · {left} min left", on_click=self.pad.open)
+
     # -- day planner and board ------------------------------------------------------
     def plan_day(self, body: dict) -> dict:
         """Set the ordered list of tasks planned for a day; tasks taken out of it are unplanned."""
@@ -501,6 +560,8 @@ class Margin(ModulesMixin):
         if "ai_model" in body:
             self.cfg.ai_model = str(body["ai_model"] or "")
             self.ai.model = self.cfg.ai_model
+        if "distractions" in body:
+            self.cfg.distractions = ", ".join(focus.words(str(body["distractions"])))
         for key in ("work_start", "work_end"):
             if key in body and re.match(r"^\d{1,2}:\d{2}$", str(body[key]).strip()):
                 h, m = str(body[key]).strip().split(":")

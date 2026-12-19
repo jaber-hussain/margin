@@ -96,6 +96,7 @@
     renderAISetup();
     renderBrief();
     renderWeekly();
+    renderFocus();
     const ae = document.activeElement;
     const editing = ae && ae.closest && ae.closest(".scroll") && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable);
     if (!editing || force === true) renderViews();
@@ -204,6 +205,42 @@
     }
     setHTML($("brief"), html);
   }
+  // Focus block: a bar with the time left while it runs, then the result for a few minutes.
+  let focusTimer = null, focusSeen = null;
+  function renderFocus() {
+    clearInterval(focusTimer);
+    const f = S.focus, last = S.focus_last;
+    if (f) {
+      const draw = () => {
+        const left = Math.max(0, f.planned_end - Date.now() / 1000);
+        const el = $("focus-left"); if (el) el.textContent = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`;
+        const bar = $("focus-bar"); if (bar) bar.style.width = `${100 - (left / (f.minutes * 60)) * 100}%`;
+        if (left <= 0) { clearInterval(focusTimer); setTimeout(() => refresh(true), 6000); }
+      };
+      setHTML($("focus"), `<div class="focus-card"><div class="row" style="gap:8px;align-items:center">${ic("target")}<span class="ft">${esc(f.title)}</span>
+        <b id="focus-left" class="fl"></b><button class="small ghost" data-focus="stop">Stop</button></div><div class="ftrack"><i id="focus-bar"></i></div></div>`);
+      draw(); focusTimer = setInterval(draw, 1000);
+    } else if (last && focusSeen !== last.id) {
+      const m = (x) => Math.round((x || 0) / 60);
+      setHTML($("focus"), `<div class="focus-card done"><div class="row" style="gap:8px;align-items:center">${ic("target")}<span class="ft">Focus done: ${esc(last.title)}</span>
+        <button class="small ghost" data-focus="ok">OK</button></div><div class="muted tiny"><b>${m(last.focused_secs)} min</b> focused · <b>${m(last.drifted_secs)} min</b> drifted${last.away_secs >= 60 ? ` · ${m(last.away_secs)} min away` : ""}${last.nudges ? ` · ${last.nudges} nudge${last.nudges === 1 ? "" : "s"}` : ""}</div></div>`);
+    } else setHTML($("focus"), "");
+  }
+  $("focus").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-focus]"); if (!b) return;
+    if (b.dataset.focus === "stop") {
+      const r = await api("POST", "/api/focus/stop");
+      if (r) toastMsg(`${Math.round(r.focused / 60)} min focused · ${Math.round(r.drifted / 60)} min drifted`);
+      return refresh(true);
+    }
+    focusSeen = S.focus_last && S.focus_last.id; renderFocus();
+  });
+  async function startFocus(taskId, minutes) {
+    try { await api("POST", "/api/focus", { task_id: taskId, minutes }); toastMsg(`Focus: ${minutes} minutes. Margin will nudge you if you drift.`); }
+    catch (e) { return toastMsg(e.message); }
+    refresh(true);
+  }
+
   // A new weekly report (Monday): a card until you've seen it.
   function renderWeekly() {
     const w = S.weekly;
@@ -268,6 +305,7 @@
           ${meta.length ? `<div class="meta">${meta.join("")}</div>` : ""}
         </div>
         <div class="tools">
+          ${t.done_at ? "" : `<button data-act="focus" title="Focus on this">${ic("play")}</button>`}
           <button data-act="when" title="Set time / reminder">${ic("bell")}</button>
           <button data-act="delete" title="Delete">${ic("trash")}</button>
         </div>
@@ -361,6 +399,16 @@
         await api("DELETE", `/api/tasks/${id}`);
         showUndo("Task deleted", () => api("POST", `/api/tasks/${id}/restore`));
         return refresh(true);
+      }
+      if (act === "focus") {
+        const tools = taskEl.querySelector(".tools");
+        tools.innerHTML = `<button data-act="focus-go" data-min="25" title="25 minutes">25m</button><button data-act="focus-go" data-min="50" title="50 minutes">50m</button>`;
+        tools.classList.add("show");
+        return;
+      }
+      if (act === "focus-go") {
+        document.querySelectorAll(".view").forEach((v) => { v._html = null; });  // redraw: put the task's tools back
+        return startFocus(Number(id), Number(b.dataset.min));
       }
       if (act === "title") return editTitle(b, id);
       if (act === "when") return editWhen(taskEl, t);
@@ -879,6 +927,7 @@
     $("st-hide").checked = st.phone_hide_text;
     $("st-track").checked = st.tracking_enabled;
     if (document.activeElement !== $("st-work-start")) $("st-work-start").value = st.work_start || "09:00";
+    if (document.activeElement !== $("st-distract")) $("st-distract").value = st.distractions || "";
     if (document.activeElement !== $("st-work-end")) $("st-work-end").value = st.work_end || "18:00";
     $("st-inbox").checked = !!st.inbox_enabled;
     $("st-inbox-more").classList.toggle("hidden", !st.inbox_enabled);
@@ -949,6 +998,9 @@
   $("st-phone").addEventListener("change", (e) => api("POST", "/api/settings", { phone_enabled: e.target.checked }).then(() => refresh()));
   $("st-hide").addEventListener("change", (e) => api("POST", "/api/settings", { phone_hide_text: e.target.checked }).then(() => refresh()));
   $("st-track").addEventListener("change", (e) => api("POST", "/api/settings", { tracking_enabled: e.target.checked }).then(() => refresh()));
+  $("b-distract-save").addEventListener("click", async () => {
+    await api("POST", "/api/settings", { distractions: $("st-distract").value }); toastMsg("Distractions saved"); refresh();
+  });
   $("b-work-save").addEventListener("click", async () => {
     await api("POST", "/api/settings", { work_start: $("st-work-start").value, work_end: $("st-work-end").value }); toastMsg("Work day saved"); refresh();
   });
@@ -1057,7 +1109,7 @@
 
   // ------------------------------------------------------------ exports
   window.M = Object.assign(window.M || { tabs: {} }, {
-    api, esc, dur, clock, whenLabel, ago, setHTML, toastMsg, showUndo, refresh, switchTab, aiOn,
+    api, esc, dur, clock, whenLabel, ago, setHTML, toastMsg, showUndo, refresh, switchTab, aiOn, startFocus,
     state: () => S, pad2,
   });
   window.margin = {

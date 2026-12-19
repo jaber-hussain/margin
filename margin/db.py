@@ -258,6 +258,25 @@ MIGRATIONS: list[str] = [
     ALTER TABLE tasks ADD COLUMN doing INTEGER NOT NULL DEFAULT 0;  -- board: in progress
     CREATE INDEX tasks_planned ON tasks(planned_day);
     """,
+    # 8: focus blocks
+    """
+    CREATE TABLE focus_sessions (
+        id INTEGER PRIMARY KEY,
+        task_id INTEGER,
+        title TEXT NOT NULL DEFAULT '',
+        start_ts INTEGER NOT NULL,
+        planned_end INTEGER NOT NULL,
+        minutes INTEGER NOT NULL,
+        end_ts INTEGER,
+        focused_secs INTEGER NOT NULL DEFAULT 0,
+        drifted_secs INTEGER NOT NULL DEFAULT 0,
+        away_secs INTEGER NOT NULL DEFAULT 0,
+        nudges INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+    );
+    """,
 ]
 
 # Tables the generic CRUD helpers may touch, with the columns callers may set.
@@ -267,6 +286,8 @@ EDITABLE: dict[str, tuple[str, ...]] = {
     "milestones": ("client_id", "title", "amount", "due_at", "status", "submitted_at", "paid_at", "invoice_id"),
     "hour_rules": ("client_id", "exe", "words"),
     "hour_overrides": ("client_id", "start_ts", "end_ts"),
+    "focus_sessions": ("task_id", "title", "start_ts", "planned_end", "minutes", "end_ts", "focused_secs",
+                       "drifted_secs", "away_secs", "nudges"),
     "invoices": ("client_id", "number", "issued_at", "due_at", "status", "currency", "lines", "total", "notes", "paid_at"),
     "payments": ("client_id", "invoice_id", "ts", "amount", "currency", "note", "fee", "milestone_id"),
     "prompts": ("name", "tags"),
