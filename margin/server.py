@@ -50,6 +50,7 @@ def build_routes(app: "Margin") -> list[Route]:
 
     add("PATCH", r"/api/tasks/(\d+)", lambda body, tid: app.edit_task(int(tid), body))
     add("POST", "/api/tasks/plan", lambda body: app.plan_day(body))
+    add("POST", "/api/calendar/sync", lambda body: app.calendar_sync_now())
     add("POST", "/api/focus", lambda body: app.focus_start(body))
     add("POST", "/api/focus/stop", lambda body: app.focus_stop())
     add("POST", r"/api/tasks/(\d+)/board", lambda body, tid: app.board_move(int(tid), str(body.get("column", ""))))

@@ -277,6 +277,20 @@ MIGRATIONS: list[str] = [
         deleted_at INTEGER
     );
     """,
+    # 9: meetings from calendars (read-only copies)
+    """
+    CREATE TABLE calendar_events (
+        id INTEGER PRIMARY KEY,
+        feed TEXT NOT NULL,
+        uid TEXT NOT NULL,
+        start_ts INTEGER NOT NULL,
+        end_ts INTEGER NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        calendar TEXT NOT NULL DEFAULT '',
+        synced_at INTEGER NOT NULL
+    );
+    CREATE INDEX calendar_events_span ON calendar_events(start_ts);
+    """,
 ]
 
 # Tables the generic CRUD helpers may touch, with the columns callers may set.

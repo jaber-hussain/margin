@@ -675,3 +675,7 @@ button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1p
 .ftrack i { display: block; height: 100%; background: var(--accent); width: 0; transition: width 1s linear; }
 .task .tools.show { opacity: 1; }
 .task .tools [data-act="focus-go"] { font-size: 11px; padding: 0 6px; margin-left: 4px; border: 1px solid var(--line); border-radius: 6px; width: auto; }
+/* meetings */
+.meet { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.meet .r { color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meet .mt { flex: 1; min-width: 0; }

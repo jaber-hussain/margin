@@ -205,6 +205,26 @@ class Attribution:
                       for r in store.q("SELECT * FROM hour_rules WHERE deleted_at IS NULL ORDER BY id DESC")]
         self.overrides = store.q("""SELECT * FROM hour_overrides WHERE deleted_at IS NULL AND end_ts>? AND start_ts<?
                                     ORDER BY id DESC""", (start, end))
+        # meetings are usually named after the client ("Pumpkindeal weekly sync"), so their company and
+        # person names count too, as whole words
+        self.names = [(c["id"], [re.compile(rf"\b{re.escape(n.strip().lower())}\b") for n in (c.get("company"), c.get("name"))
+                                 if n and len(n.strip()) >= 3]) for c in clients]
+        # meetings whose title (or calendar name) belongs to a client count for that client
+        self.meetings = []
+        for m in store.q("SELECT * FROM calendar_events WHERE end_ts>? AND start_ts<? ORDER BY start_ts", (start, end)):
+            cid = self.meeting_owner(f"{m['title']} {m['calendar']}")
+            if cid is not None:
+                self.meetings.append((cid, max(m["start_ts"], start), min(m["end_ts"], end), m["title"]))
+
+    def meeting_owner(self, text: str) -> int | None:
+        text = text.lower()
+        decided, cid = self.by_text("", text)
+        if decided:
+            return cid
+        for cid, pats in self.names:
+            if any(p.search(text) for p in pats):
+                return cid
+        return None
 
     def by_text(self, exe: str, text: str) -> tuple[bool, int | None]:
         """(decided, client_id) from rules, then keywords."""
@@ -251,16 +271,52 @@ def hours_by_client(store: Store, start: int, end: int, clients: list[dict] | No
     if not clients:
         return out
     att = Attribution(store, start, end, clients)
+
+    def add(cid: int, a: int, b: int) -> None:
+        d = out.setdefault(cid, {"secs": 0, "days": {}})
+        d["secs"] += b - a
+        day = datetime.fromtimestamp(a).date().isoformat()
+        d["days"][day] = d["days"].get(day, 0) + (b - a)
+
+    busy = _merge([(a, b) for cid, a, b, _ in att.meetings if cid in att.clients])
     for r in store.activity_between(start, end):
         if r["kind"] != "active":
             continue
         for cid, a, b in att.split(r, start, end):
             if cid is None or cid not in att.clients:
                 continue
-            d = out.setdefault(cid, {"secs": 0, "days": {}})
-            d["secs"] += b - a
-            day = datetime.fromtimestamp(a).date().isoformat()
-            d["days"][day] = d["days"].get(day, 0) + (b - a)
+            for x, y in _minus((a, b), busy):  # PC time during a client meeting is counted by the meeting
+                add(cid, x, y)
+    counted: list[tuple[int, int]] = []
+    for cid, a, b, _ in att.meetings:  # the whole meeting counts, even if the PC was idle (a phone call)
+        if cid in att.clients:
+            for x, y in _minus((a, b), _merge(counted)):  # two meetings at once count once
+                add(cid, x, y)
+            counted.append((a, b))
+    return out
+
+
+def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[list[int]] = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
+def _minus(span: tuple[int, int], holes: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    a, b = span
+    out = []
+    for x, y in holes:
+        if y <= a or x >= b:
+            continue
+        if x > a:
+            out.append((a, x))
+        a = max(a, y)
+    if a < b:
+        out.append((a, b))
     return out
 
 

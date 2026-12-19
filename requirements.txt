@@ -2,3 +2,6 @@
 numpy>=2
 pytest>=8
 cryptography>=43
+icalendar>=6
+recurring-ical-events>=3
+tzdata

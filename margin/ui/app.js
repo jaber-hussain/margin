@@ -206,7 +206,7 @@
     setHTML($("brief"), html);
   }
   // Focus block: a bar with the time left while it runs, then the result for a few minutes.
-  let focusTimer = null, focusSeen = null;
+  let focusTimer = null, focusSeen = Number(localStorage.getItem("margin.focusSeen") || 0);
   function renderFocus() {
     clearInterval(focusTimer);
     const f = S.focus, last = S.focus_last;
@@ -233,7 +233,7 @@
       if (r) toastMsg(`${Math.round(r.focused / 60)} min focused · ${Math.round(r.drifted / 60)} min drifted`);
       return refresh(true);
     }
-    focusSeen = S.focus_last && S.focus_last.id; renderFocus();
+    focusSeen = S.focus_last && S.focus_last.id; localStorage.setItem("margin.focusSeen", String(focusSeen || 0)); renderFocus();
   });
   async function startFocus(taskId, minutes) {
     try { await api("POST", "/api/focus", { task_id: taskId, minutes }); toastMsg(`Focus: ${minutes} minutes. Margin will nudge you if you drift.`); }
@@ -816,6 +816,10 @@
       html += `<div class="group"><h4>Where your time went</h4><div class="apps">${d.apps.map((x) => `
         <div class="app-row"><span>${esc(x.app)}</span><span class="t">${dur(x.secs)}</span><div class="bar"><i style="width:${Math.max(2, (x.secs / max) * 100).toFixed(1)}%"></i></div></div>`).join("")}</div></div>`;
     }
+    if ((d.meetings || []).length) {
+      html += `<div class="group"><h4>Meetings</h4>${d.meetings.map((m) => `<div class="meet"><span class="r">${clock(new Date(m.start * 1000))} – ${clock(new Date(m.end * 1000))}</span>
+        <span class="mt">${esc(m.title)}</span>${m.client ? `<span class="own-chip on">${ic("briefcase", "sm")}${esc(m.client)}</span>` : ""}</div>`).join("")}</div>`;
+    }
     html += explainHTML(d);
     const blocks = d.blocks.slice().reverse();
     dayBlocks = blocks;
@@ -933,6 +937,11 @@
     $("st-inbox-more").classList.toggle("hidden", !st.inbox_enabled);
     $("st-inbox-url").textContent = st.inbox_topic ? `${(st.ntfy_server || "https://ntfy.sh").replace(/\/$/, "")}/${st.inbox_topic}` : "";
     if (document.activeElement !== $("st-git-roots")) $("st-git-roots").value = (st.git_roots || []).join("\n");
+    $("st-cal-status").textContent = st.calendar_count
+      ? `${st.calendar_count} calendar${st.calendar_count === 1 ? "" : "s"} connected` + (st.calendar_synced ? ` · last read ${ago(st.calendar_synced)}` : "") + (st.calendar_error ? ` · problem: ${st.calendar_error}` : "")
+      : "No calendar connected.";
+    $("b-cal-sync").classList.toggle("hidden", !st.calendar_count);
+    $("b-cal-clear").classList.toggle("hidden", !st.calendar_count);
     $("st-git-status").textContent = st.git_available ? "" : "Git isn't installed, so no commits can be read.";
     $("st-github").checked = !!st.github_enabled;
     $("st-github-more").classList.toggle("hidden", !st.github_enabled);
@@ -1014,6 +1023,18 @@
   $("b-inbox-new").addEventListener("click", async () => {
     await api("POST", "/api/inbox", { new_topic: true }); toastMsg("New link made. Add the new one to your phone."); refresh();
   });
+  $("b-cal-save").addEventListener("click", async () => {
+    const v = $("st-cal-urls").value.trim(); if (!v) return toastMsg("Paste the secret iCal address first");
+    await api("POST", "/api/settings", { calendar_urls: v }); $("st-cal-urls").value = "";
+    try { const r = await api("POST", "/api/calendar/sync"); toastMsg(r.errors.length ? r.errors[0] : `Calendar connected · ${r.events} meetings read`); }
+    catch (e) { toastMsg(e.message); }
+    refresh();
+  });
+  $("b-cal-sync").addEventListener("click", async () => {
+    try { const r = await api("POST", "/api/calendar/sync"); toastMsg(r.errors.length ? r.errors[0] : `${r.events} meetings read`); } catch (e) { toastMsg(e.message); }
+    refresh();
+  });
+  $("b-cal-clear").addEventListener("click", async () => { await api("POST", "/api/settings", { calendar_urls: [] }); toastMsg("Calendars disconnected"); refresh(); });
   $("b-git-save").addEventListener("click", async () => {
     await api("POST", "/api/settings", { git_roots: $("st-git-roots").value }); toastMsg("Folders saved"); refresh();
   });

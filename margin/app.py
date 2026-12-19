@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
 from . import __version__
-from . import activity, billing, brain, crm, focus, gitlog, insights
+from . import activity, billing, brain, calendar_sync, crm, focus, gitlog, insights
 from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
@@ -216,6 +216,9 @@ class Margin(ModulesMixin):
                 "work_end": self.cfg.work_end,
                 "inbox_enabled": self.cfg.inbox_enabled,
                 "inbox_topic": self.cfg.inbox_topic,
+                "calendar_count": len(self.cfg.calendar_urls),
+                "calendar_synced": int(self.store.get_kv("calendar_synced") or 0),
+                "calendar_error": self.store.get_kv("calendar_error") or "",
                 "git_roots": self.cfg.git_roots,
                 "git_available": bool(gitlog.git_exe()),
                 "github_enabled": self.cfg.github_enabled,
@@ -289,6 +292,7 @@ class Margin(ModulesMixin):
             crm.label_blocks(self.store, out["blocks"], start, end)
         except Exception as e:  # the timeline must show even if a rule is broken
             log.warning("block labels skipped: %s", e)
+        out["meetings"] = self._day_meetings(start, end)
         out["day"] = d.isoformat()
         out["is_today"] = d == datetime.now().date()
         return out
@@ -410,6 +414,40 @@ class Margin(ModulesMixin):
 
     def inbox_check(self) -> dict:
         return {"captured": self._inbox_tick(force=True)}
+
+    # -- calendars ------------------------------------------------------------------------
+    _cal_last = 0.0
+
+    def _day_meetings(self, start: int, end: int) -> list[dict]:
+        rows = calendar_sync.meetings_between(self.store, start, end)
+        if not rows:
+            return []
+        won = [c for c in self.store.rows("clients") if c["stage"] == "won"]
+        names = {c["id"]: c["company"] or c["name"] for c in won}
+        att = crm.Attribution(self.store, start, end, won)
+        out = []
+        for m in rows:
+            cid = att.meeting_owner(f"{m['title']} {m['calendar']}")
+            out.append({"start": m["start_ts"], "end": m["end_ts"], "title": m["title"], "calendar": m["calendar"],
+                        "client": names.get(cid, "")})
+        return out
+
+    def calendar_sync_now(self, force: bool = True) -> dict:
+        if not self.cfg.calendar_urls:
+            raise ApiError(400, "Add a calendar address first")
+        self._cal_last = time.time()
+        res = calendar_sync.sync(self.store, self.cfg.calendar_urls)
+        self.store.set_kv("calendar_synced", str(now_ts()))
+        self.store.set_kv("calendar_error", "; ".join(res["errors"]))
+        self.changed()
+        return res
+
+    def _calendar_tick(self) -> None:
+        if self.cfg.calendar_urls and time.time() - self._cal_last > 15 * 60:
+            try:
+                self.calendar_sync_now()
+            except ApiError:
+                pass
 
     # -- focus blocks -----------------------------------------------------------------
     _focus_nudged = 0.0
@@ -569,6 +607,13 @@ class Margin(ModulesMixin):
         for key in ("phone_enabled", "phone_hide_text", "tracking_enabled", "ai_enabled", "island_autohide"):
             if key in body:
                 setattr(self.cfg, key, bool(body[key]))
+        if "calendar_urls" in body:
+            raw = body["calendar_urls"]
+            items = raw if isinstance(raw, list) else str(raw).splitlines()
+            self.cfg.calendar_urls = [str(x).strip() for x in items if str(x).strip()][:5]
+            self._cal_last = 0.0  # sync on the next round
+            if not self.cfg.calendar_urls:
+                self.store.x("DELETE FROM calendar_events")
         if "git_roots" in body:
             raw = body["git_roots"]
             items = raw if isinstance(raw, list) else str(raw).splitlines()
@@ -679,6 +724,10 @@ class Margin(ModulesMixin):
                 self._inbox_tick()
             except Exception:
                 log.exception("phone inbox failed")
+            try:
+                self._calendar_tick()
+            except Exception:
+                log.exception("calendar sync failed")
             try:
                 self.index_tick()
             except Exception:

@@ -201,6 +201,14 @@
       <input id="st-work-start" class="inline-in" style="width:64px" placeholder="09:00"> to <input id="st-work-end" class="inline-in" style="width:64px" placeholder="18:00">
       <button class="small" id="b-work-save">Save</button></div>
 
+    <h3 data-ic="calendar">Calendar</h3>
+    <p class="muted">Show your meetings in Your day, and count a meeting toward the client whose name is in its title. Read-only: Margin never changes your calendar.</p>
+    <p class="muted tiny">Google Calendar on the web: Settings → click your calendar on the left → <b>Secret address in iCal format</b> → copy. Outlook: Calendar settings → Shared calendars → Publish → ICS link.</p>
+    <label class="field">Secret iCal address(es), one per line <textarea id="st-cal-urls" rows="2" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></textarea></label>
+    <div class="row gap"><button class="small" id="b-cal-save">Connect</button><button class="small" id="b-cal-sync">Read now</button><button class="small ghost" id="b-cal-clear">Disconnect</button></div>
+    <p class="muted tiny" id="st-cal-status"></p>
+    <p class="muted tiny">The address works like a password, so it stays on this PC and isn't shown again.</p>
+
     <h3 data-ic="code">Commits in your standup</h3>
     <p class="muted">Margin reads your own commits for the day (plain <code>git log</code>, your author email only) so the standup in Your day says what you shipped, with issue numbers, per client.</p>
     <label class="field">Repos, or folders that hold repos (one per line) <textarea id="st-git-roots" rows="3" placeholder="D:\workplace"></textarea></label>
