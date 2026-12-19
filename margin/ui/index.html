@@ -61,6 +61,7 @@
         <button data-kind="task">Task</button>
         <button data-kind="reminder">Reminder</button>
       </div>
+      <button class="mic-btn hidden" id="b-mic" title="Speak instead of typing (or hold Ctrl+Alt+R anywhere)"></button>
       <div class="cap-hint" id="cap-hint"><kbd>↵</kbd> save <kbd>Tab</kbd> type</div>
     </div>
     <div class="cap-preview hidden" id="cap-preview"></div>
@@ -78,6 +79,7 @@
   </section>
 
   <section id="aisetup"></section>
+  <section id="meeting-bar"></section>
   <section id="focus"></section>
   <section id="brief"></section>
   <section id="weekly"></section>
@@ -200,6 +202,14 @@
     <div class="row gap" style="align-items:center"><span class="muted">Work day (for free hours in Plan)</span>
       <input id="st-work-start" class="inline-in" style="width:64px" placeholder="09:00"> to <input id="st-work-end" class="inline-in" style="width:64px" placeholder="18:00">
       <button class="small" id="b-work-save">Save</button></div>
+
+    <h3 data-ic="mic">Voice</h3>
+    <p class="muted">Hold <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> anywhere, speak, let go: Margin writes it down and saves it like typed text. Also records calls into meeting notes (Your day). Speech is turned into text on this PC; nothing is sent anywhere.</p>
+    <div id="st-voice-setup"></div>
+    <div id="st-voice-ready" class="hidden">
+      <label class="field">Language <select id="st-voice-lang"></select></label>
+      <label class="row"><input type="checkbox" id="st-voice-tr"> Write Urdu speech as English text</label>
+    </div>
 
     <h3 data-ic="calendar">Calendar</h3>
     <p class="muted">Show your meetings in Your day, and count a meeting toward the client whose name is in its title. Read-only: Margin never changes your calendar.</p>

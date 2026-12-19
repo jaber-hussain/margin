@@ -41,6 +41,11 @@ CPUs get a smaller model.
 | **Clients** | A lead pipeline (Found → Messaged → Proposal → Client), follow-up reminders, Upwork/LinkedIn pages you spent time on offered as leads, and AI-drafted proposals and follow-ups. |
 | **Money** | Each client has a way of paying: Upwork hourly, Upwork fixed-price, monthly retainer, fixed project or direct hourly. Margin counts hours from your timeline, invoices only where you bill yourself (retainer months, milestones, direct hours), takes platform fees off payouts, shows what's coming in and when, and gives each client an effective hourly rate. |
 | **Tools** | Prompt library with versions and a test run on the local model, snippets, an experiment log, a reading list built from papers you opened, and a live GPU monitor. |
+| **Plan your day** | Tasks has Plan (pick and order today's tasks, with estimates against the free hours left), Week, and a To do / Doing / Done board per client. Focus blocks of 25 or 50 minutes nudge you when you drift and log focused vs drifted minutes. |
+| **Voice and calls** | Hold **Ctrl+Alt+R**, speak (English or Urdu), let go: it's saved like typed text. Record a call and get a transcript (You / Them), a summary and your action items as tasks. Speech becomes text on your GPU with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). |
+| **Reports and questions** | A weekly report every Monday; `?` questions about your clients and money; standups built from your commits and GitHub PRs; timesheets per client as PDF or CSV; totals in your home currency. |
+| **Calendar and phone** | Meetings from your calendar's secret iCal address on the timeline and in client hours (read-only). Send notes, tasks and reminders to Margin from your phone. |
+| **Safe data** | A daily backup, plus an optional encrypted copy in a second place (another drive or a cloud folder) and a Restore button. |
 | **Search by meaning** | Type `/that medical messaging project` and it finds the clinic WhatsApp bot note. |
 | **Looks** | Light, dark or follow Windows, with a frosted-glass window. |
 
@@ -67,6 +72,7 @@ ollama pull nomic-embed-text
 | | |
 |---|---|
 | **Ctrl+Alt+Space** (or **Ctrl+Alt+M**) | quick capture from anywhere |
+| **Hold Ctrl+Alt+R** | speak a note, task or reminder (after setting up Voice in Settings) |
 | **Enter** / **Shift+Enter** | save / new line |
 | **Tab** | switch note / task / reminder |
 | `?` … | ask the local AI |

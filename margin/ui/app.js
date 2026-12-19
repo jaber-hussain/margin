@@ -97,6 +97,8 @@
     renderBrief();
     renderWeekly();
     renderFocus();
+    renderVoiceSettings();
+    renderMeetingBar();
     const ae = document.activeElement;
     const editing = ae && ae.closest && ae.closest(".scroll") && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable);
     if (!editing || force === true) renderViews();
@@ -205,6 +207,75 @@
     }
     setHTML($("brief"), html);
   }
+  // ------------------------------------------------------------------ voice
+  let voiceBusy = false, voicePoll = null;
+  async function voiceToggle(on, fromKey) {
+    if (voiceBusy && !on) return;
+    try {
+      if (on) {
+        await api("POST", "/api/voice/start");
+        $("b-mic").classList.add("on");
+        if (!fromKey) toastMsg("Listening… press the mic again when you're done");
+      } else {
+        voiceBusy = true;
+        $("b-mic").classList.remove("on"); $("b-mic").classList.add("busy");
+        const r = await api("POST", "/api/voice/stop", { notify: !!fromKey });
+        if (!fromKey) toastMsg(r.text ? `${(r.kind || "").replace(/^./, (c) => c.toUpperCase())} saved: ${r.text}` : (r.error || "Didn't hear anything"));
+        refresh(true);
+      }
+    } catch (e) { if (!fromKey) toastMsg(e.message); $("b-mic").classList.remove("on"); }
+    finally { if (!on) { voiceBusy = false; $("b-mic").classList.remove("busy"); } }
+  }
+  $("b-mic").addEventListener("click", () => voiceToggle(!$("b-mic").classList.contains("on"), false));
+
+  let meetTimer = null;
+  function renderMeetingBar() {
+    clearInterval(meetTimer);
+    const m = S.voice && S.voice.meeting;
+    if (!m) return setHTML($("meeting-bar"), "");
+    setHTML($("meeting-bar"), `<div class="focus-card rec"><div class="row" style="gap:8px;align-items:center"><span class="rec-dot"></span>
+      <span class="ft">Recording${m.title ? ": " + esc(m.title) : " a call"}</span><b id="meet-t" class="fl"></b>
+      <button class="small primary" data-meet="stop">Stop and make notes</button></div>
+      <div class="muted tiny">Recording your mic and the PC's sound. Let the others know you're taking notes.</div></div>`);
+    const draw = () => { const t = Math.max(0, Date.now() / 1000 - m.start); const el = $("meet-t"); if (el) el.textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`; };
+    draw(); meetTimer = setInterval(draw, 1000);
+  }
+  $("meeting-bar").addEventListener("click", async (e) => {
+    if (!e.target.closest('[data-meet="stop"]')) return;
+    try { await api("POST", "/api/meeting/stop"); toastMsg("Making the notes… they'll appear in Your day"); } catch (err) { toastMsg(err.message); }
+    refresh(true);
+  });
+
+  function renderVoiceSettings() {
+    const v = S.voice || {};
+    $("b-mic").classList.toggle("hidden", !v.ready);
+    $("b-mic").innerHTML = ic("mic");
+    $("st-voice-ready").classList.toggle("hidden", !v.ready);
+    let html = "";
+    if (v.state === "downloading" || v.state === "starting" || v.state === "unpacking") {
+      const pct = v.total_mb ? Math.round((v.done_mb / v.total_mb) * 100) : 0;
+      html = `<p class="muted tiny"><span class="spin"></span>${v.state === "unpacking" ? "Unpacking" : "Downloading"} ${esc(v.label || "")}${v.total_mb ? ` · ${v.done_mb} of ${v.total_mb} MB (${pct}%)` : ""}</p>`;
+      if (!voicePoll) voicePoll = setInterval(async () => { S.voice = await api("GET", "/api/voice"); renderVoiceSettings(); }, 2000);
+    } else {
+      clearInterval(voicePoll); voicePoll = null;
+      if (v.ready) html = `<p class="muted tiny">Ready · ${v.build === "cpu" ? "CPU" : "GPU"} build with the large-v3-turbo model.</p>`;
+      else html = `${v.state === "error" ? `<p class="warn tiny">Setup stopped: ${esc(v.error || "")}</p>` : ""}
+        <div class="row gap"><button class="small primary" data-voice="gpu">Set up on the GPU (1.2 GB download)</button><button class="small" data-voice="cpu">CPU only (560 MB)</button></div>
+        <p class="muted tiny">The GPU version is much faster on your NVIDIA card. Downloads come from the official whisper.cpp releases.</p>`;
+    }
+    setHTML($("st-voice-setup"), html);
+    if ($("st-voice-lang").options.length !== (v.languages || []).length)
+      $("st-voice-lang").innerHTML = (v.languages || []).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
+    $("st-voice-lang").value = v.language || "auto";
+    $("st-voice-tr").checked = !!v.translate;
+  }
+  $("st-voice-setup").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-voice]"); if (!b) return;
+    S.voice = await api("POST", "/api/voice/setup", { build: b.dataset.voice }); renderVoiceSettings();
+  });
+  $("st-voice-lang").addEventListener("change", (e) => api("POST", "/api/settings", { voice_language: e.target.value }).then(() => refresh()));
+  $("st-voice-tr").addEventListener("change", (e) => api("POST", "/api/settings", { voice_translate: e.target.checked }).then(() => refresh()));
+
   // Focus block: a bar with the time left while it runs, then the result for a few minutes.
   let focusTimer = null, focusSeen = Number(localStorage.getItem("margin.focusSeen") || 0);
   function renderFocus() {
@@ -820,6 +891,15 @@
       html += `<div class="group"><h4>Meetings</h4>${d.meetings.map((m) => `<div class="meet"><span class="r">${clock(new Date(m.start * 1000))} – ${clock(new Date(m.end * 1000))}</span>
         <span class="mt">${esc(m.title)}</span>${m.client ? `<span class="own-chip on">${ic("briefcase", "sm")}${esc(m.client)}</span>` : ""}</div>`).join("")}</div>`;
     }
+    const v = S.voice || {};
+    if (d.is_today && v.ready && !v.meeting) {
+      html += `<div class="row gap" style="margin:4px 0 10px"><button class="small" data-day="rec-call">${ic("rec")}Record a call</button><span class="muted tiny">Notes, decisions and your action items as tasks.</span></div>`;
+    }
+    if ((d.notes_meetings || []).length) {
+      html += `<div class="group"><h4>Meeting notes</h4>${d.notes_meetings.map((n) => `<div class="card" data-day="meeting" data-id="${n.id}">
+        <div class="t"><span>${esc(n.title || "Call")} <span class="muted">· ${clock(new Date(n.start_ts * 1000))} · ${n.minutes} min</span></span>${n.client ? `<span class="stage-chip won">${esc(n.client)}</span>` : ""}</div>
+        <div class="m">${n.status === "done" ? esc((n.summary || n.error || "Transcript ready").slice(0, 140)) : n.status === "failed" ? `<span class="warn">${esc(n.error)}</span>` : `<span><span class="spin"></span>${n.status === "summarizing" ? "Writing the notes…" : "Transcribing…"}</span>`}</div></div>`).join("")}</div>`;
+    }
     html += explainHTML(d);
     const blocks = d.blocks.slice().reverse();
     dayBlocks = blocks;
@@ -856,6 +936,11 @@
     const b = e.target.closest("[data-day]"); if (!b) return;
     const act = b.dataset.day;
     if (act === "whose") return showWhose(Number(b.dataset.i));
+    if (act === "rec-call") {
+      try { await api("POST", "/api/meeting/start", {}); } catch (err) { return toastMsg(err.message); }
+      return refresh(true);
+    }
+    if (act === "meeting") return M.openMeeting(Number(b.dataset.id));
     if (act === "whose-save") {
       const i = Number(b.dataset.i), blk = dayBlocks[i], box = $("whose-" + i);
       const learn = box.querySelector('[data-w="learn"]').checked;
@@ -1136,6 +1221,7 @@
   window.margin = {
     refresh,
     focusCapture,
+    voiceKey(on) { voiceToggle(!!on, true); },
     onMode(mode) {
       document.body.dataset.mode = mode;
       if (mode === "peek" || mode === "docked") api("POST", "/api/ai/warm").catch(() => {});  // load the model while you type

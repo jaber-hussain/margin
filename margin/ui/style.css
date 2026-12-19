@@ -679,3 +679,17 @@ button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1p
 .meet { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .meet .r { color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .meet .mt { flex: 1; min-width: 0; }
+/* voice */
+.cap-row { gap: 6px; }
+.mic-btn { border: 0; background: transparent; color: var(--text-3); cursor: pointer; padding: 2px 4px; border-radius: 6px; display: inline-flex; }
+.mic-btn svg { width: 16px; height: 16px; }
+.mic-btn:hover { color: var(--text); }
+.mic-btn.on { color: #fff; background: var(--red); animation: pulse 1.2s infinite; }
+.mic-btn.busy { opacity: .5; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--red) 25%, transparent); } }
+.focus-card.rec { background: color-mix(in srgb, var(--red) 9%, transparent); border-color: color-mix(in srgb, var(--red) 35%, transparent); }
+.rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); flex: none; animation: pulse 1.2s infinite; }
+.transcript { max-height: 300px; overflow: auto; font-size: 12px; }
+.tr-line { padding: 2px 0; }
+.tr-line b.you { color: var(--accent); }
+.tr-line b.them { color: var(--blue); }

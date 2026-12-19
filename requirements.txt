@@ -5,3 +5,4 @@ cryptography>=43
 icalendar>=6
 recurring-ical-events>=3
 tzdata
+PyAudioWPatch>=0.2.12

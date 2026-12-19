@@ -291,6 +291,26 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX calendar_events_span ON calendar_events(start_ts);
     """,
+    # 10: meeting notes (transcript + summary + action items)
+    """
+    CREATE TABLE meeting_notes (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        start_ts INTEGER NOT NULL,
+        end_ts INTEGER NOT NULL,
+        client_id INTEGER,
+        status TEXT NOT NULL DEFAULT 'transcribing',  -- transcribing | summarizing | done | failed
+        transcript TEXT NOT NULL DEFAULT '[]',
+        summary TEXT NOT NULL DEFAULT '',
+        decisions TEXT NOT NULL DEFAULT '[]',
+        actions TEXT NOT NULL DEFAULT '[]',
+        error TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+    );
+    CREATE INDEX meeting_notes_start ON meeting_notes(start_ts);
+    """,
 ]
 
 # Tables the generic CRUD helpers may touch, with the columns callers may set.
@@ -300,6 +320,8 @@ EDITABLE: dict[str, tuple[str, ...]] = {
     "milestones": ("client_id", "title", "amount", "due_at", "status", "submitted_at", "paid_at", "invoice_id"),
     "hour_rules": ("client_id", "exe", "words"),
     "hour_overrides": ("client_id", "start_ts", "end_ts"),
+    "meeting_notes": ("title", "start_ts", "end_ts", "client_id", "status", "transcript", "summary", "decisions",
+                      "actions", "error"),
     "focus_sessions": ("task_id", "title", "start_ts", "planned_end", "minutes", "end_ts", "focused_secs",
                        "drifted_secs", "away_secs", "nudges"),
     "invoices": ("client_id", "number", "issued_at", "due_at", "status", "currency", "lines", "total", "notes", "paid_at"),

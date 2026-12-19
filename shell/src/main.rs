@@ -28,6 +28,7 @@ use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWind
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const VOICE_HOTKEY: &str = "ctrl+alt+r";
 const HOTKEYS: [&str; 4] = ["ctrl+alt+space", "ctrl+alt+m", "ctrl+shift+space", "alt+`"];
 
 struct Shell {
@@ -440,7 +441,15 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_pad(app, false)))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
+                .with_handler(|app, shortcut, event| {
+                    // Hold Ctrl+Alt+R to talk: pressed starts recording, released transcribes and saves.
+                    if parse_hotkey(VOICE_HOTKEY).as_ref() == Some(shortcut) {
+                        let on = event.state() == ShortcutState::Pressed;
+                        if let Some(w) = pad(app) {
+                            let _ = w.eval(&format!("window.margin && margin.voiceKey && margin.voiceKey({on})"));
+                        }
+                        return;
+                    }
                     if event.state() == ShortcutState::Pressed {
                         open_pad(app, true);
                     }
@@ -466,6 +475,12 @@ fn main() {
                         primary = Some(spec);
                         break;
                     }
+                }
+            }
+            // Hold-to-talk voice capture.
+            if let Some(sc) = parse_hotkey(VOICE_HOTKEY) {
+                if app.global_shortcut().register(sc).is_err() {
+                    eprintln!("voice shortcut {VOICE_HOTKEY} is taken by another app");
                 }
             }
             // Ctrl+Alt+M always works too (the shortcut Margin started with).

@@ -452,6 +452,30 @@
   }
   M.openInvoice = openInvoice;
 
+  // ========================================================== MEETING NOTES
+  async function openMeeting(id) {
+    const n = await api("GET", `/api/meetings/${id}`);
+    const tline = n.transcript.map((x) => `<div class="tr-line"><span class="muted tiny">${String(Math.floor(x.t / 60)).padStart(2, "0")}:${String(Math.floor(x.t % 60)).padStart(2, "0")}</span> <b class="${x.who === "You" ? "you" : "them"}">${esc(x.who)}</b> ${esc(x.text)}</div>`).join("");
+    const text = [`${n.title || "Call"} (${new Date(n.start_ts * 1000).toLocaleString()})`, n.summary ? "\nSummary\n" + n.summary : "",
+      n.decisions.length ? "\nDecisions\n" + n.decisions.map((x) => "- " + x).join("\n") : "",
+      n.actions.length ? "\nAction items\n" + n.actions.map((a) => `- ${a.title} (${a.owner === "me" ? "me" : "them"}${a.due ? ", " + a.due : ""})`).join("\n") : ""].join("\n");
+    const body = openSheet(n.title || "Call notes", `
+      <div class="muted">${new Date(n.start_ts * 1000).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} · ${n.minutes} min${n.client ? " · " + esc(n.client) : ""}</div>
+      ${n.error ? `<p class="warn tiny">${esc(n.error)}</p>` : ""}
+      ${n.summary ? `<div class="brief weekly" style="margin-top:8px"><p>${esc(n.summary)}</p></div>` : ""}
+      ${n.decisions.length ? `<div class="group"><h4>Decisions</h4><ul class="standup">${n.decisions.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+      ${n.actions.length ? `<div class="group"><h4>Action items</h4>${n.actions.map((a) => `<div class="wk-line">${a.owner === "me" ? (a.task_id ? "✓ task added · " : "") : '<span class="muted">them · </span>'}${esc(a.title)}${a.due ? ` <span class="muted tiny">${esc(a.due)}</span>` : ""}</div>`).join("")}</div>` : ""}
+      ${tline ? `<details class="group"><summary><h4 style="display:inline">Transcript</h4></summary><div class="transcript">${tline}</div></details>` : ""}
+      <div class="row gap"><button class="small" data-mt="copy">Copy notes</button><button class="small ghost" data-mt="del">Delete</button></div>`);
+    body.onclick = async (e) => {
+      const b = e.target.closest("[data-mt]"); if (!b) return;
+      if (b.dataset.mt === "copy") return copy(text, "Notes copied");
+      await api("DELETE", `/api/meetings/${id}`); closeSheet(); M.refresh(true);
+      showUndo("Meeting notes deleted", () => api("POST", `/api/meetings/${id}/restore`).then(() => M.refresh(true)));
+    };
+  }
+  M.openMeeting = openMeeting;
+
   // =============================================================== RESTORE
   async function openRestore() {
     const list = await api("GET", "/api/backups");

@@ -367,3 +367,37 @@ def draft_followup(ai, client: dict, history: list[dict]) -> str:
     ctx = f"LEAD: {client['name']} {client.get('company', '')}\nNEED: {client.get('notes', '')}\nHISTORY:\n" + "\n".join(
         f"- {datetime.fromtimestamp(h['ts']):%d %b}: {h['kind']} {h['text']}"[:200] for h in history[:8])
     return ai.chat(FOLLOWUP_SYSTEM, ctx, temperature=0.6, max_tokens=300, timeout=180).strip()
+
+
+# ========================================================== meeting notes
+MEETING_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "decisions": {"type": "array", "items": {"type": "string"}},
+        "actions": {"type": "array", "items": {"type": "object", "properties": {
+            "title": {"type": "string"}, "owner": {"type": "string", "enum": ["me", "them"]},
+            "due": {"type": "string"}}, "required": ["title", "owner", "due"]}},
+    },
+    "required": ["summary", "decisions", "actions"],
+}
+
+MEETING_SYSTEM = """You turn a call transcript into meeting notes for a freelance AI engineer.
+Lines are labelled "You" (the engineer) and "Them" (the client or other people). The transcript is machine-made
+and may have small errors; it may mix English and Urdu.
+summary: 2-4 plain sentences: what the call was about and where things stand.
+decisions: what was agreed (empty if nothing).
+actions: concrete follow-ups. title is a short imperative ("Send the revised quote"). owner "me" if the engineer
+said they would do it or was asked to, else "them". due: the time words used ("by Friday", "tomorrow") or "".
+Use only what was said. Reply with JSON only."""
+
+
+def meeting_notes(ai, transcript: str, title: str = "") -> dict:
+    text = transcript if len(transcript) < 24000 else transcript[:12000] + "\n[...]\n" + transcript[-12000:]
+    r = ai.chat_json(MEETING_SYSTEM, (f"MEETING: {title}\n" if title else "") + "TRANSCRIPT:\n" + text, MEETING_SCHEMA,
+                     temperature=0.2, max_tokens=1200, timeout=600)
+    acts = [{"title": str(a.get("title", "")).strip()[:160], "owner": "them" if a.get("owner") == "them" else "me",
+             "due": str(a.get("due", "")).strip()[:60]} for a in r.get("actions", []) if str(a.get("title", "")).strip()]
+    return {"summary": str(r.get("summary", "")).strip()[:1500],
+            "decisions": [str(x).strip()[:200] for x in r.get("decisions", []) if str(x).strip()][:10],
+            "actions": acts[:15]}

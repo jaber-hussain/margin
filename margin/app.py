@@ -13,10 +13,12 @@ import sys
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from logging.handlers import RotatingFileHandler
 
 from . import __version__
-from . import activity, billing, brain, calendar_sync, crm, focus, gitlog, insights
+from . import activity, billing, brain, calendar_sync, crm, focus, gitlog, insights, meetings, recorder
+from .voice import Voice, VoiceError, LANGUAGES as VOICE_LANGUAGES
 from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
@@ -135,6 +137,10 @@ class Margin(ModulesMixin):
         self._last_warm = 0.0
         self.search_index = Index(store, self.ai)
         self.ai_setup = AISetup(cfg.ai_url)
+        self.voice = Voice(DATA_DIR)
+        self._voice_rec: recorder.Recorder | None = None
+        self._meeting: dict | None = None
+        self._voice_lock = threading.Lock()
 
         def phone_factory():
             if self.cfg.phone_enabled and self.cfg.ntfy_topic:
@@ -239,6 +245,7 @@ class Margin(ModulesMixin):
             "ai": {**self.ai_status, "enabled": self.cfg.ai_enabled, "busy": sorted(self._ai_jobs)},
             "ai_setup": self.ai_setup.status(),
             "brief": self._brief_today(),
+            "voice": self.voice_state(),
             "focus": focus.active(self.store),
             "focus_last": self.store.one("SELECT * FROM focus_sessions WHERE end_ts IS NOT NULL AND end_ts > ? "
                                          "ORDER BY end_ts DESC LIMIT 1", (now_ts() - 600,)),
@@ -293,6 +300,7 @@ class Margin(ModulesMixin):
         except Exception as e:  # the timeline must show even if a rule is broken
             log.warning("block labels skipped: %s", e)
         out["meetings"] = self._day_meetings(start, end)
+        out["notes_meetings"] = self.meetings_on(start, end)
         out["day"] = d.isoformat()
         out["is_today"] = d == datetime.now().date()
         return out
@@ -414,6 +422,137 @@ class Margin(ModulesMixin):
 
     def inbox_check(self) -> dict:
         return {"captured": self._inbox_tick(force=True)}
+
+    # -- voice capture -------------------------------------------------------------------
+    def voice_state(self) -> dict:
+        st = self.voice.status()
+        m = self._meeting
+        return {**st, "listening": self._voice_rec is not None,
+                "meeting": {"id": m["id"], "start": m["start"], "title": m["title"]} if m else None,
+                "language": self.cfg.voice_language, "translate": self.cfg.voice_translate,
+                "languages": [[k, v] for k, v in VOICE_LANGUAGES.items()]}
+
+    def voice_setup(self, body: dict) -> dict:
+        build = "cpu" if body.get("build") == "cpu" else "gpu"
+        self.voice.setup_async(build)
+        return self.voice_state()
+
+    def voice_start(self) -> dict:
+        if not self.voice.status()["ready"]:
+            raise ApiError(409, "Set up voice in Settings first")
+        with self._voice_lock:
+            if self._voice_rec is None:
+                if self._meeting:
+                    raise ApiError(409, "A meeting is being recorded")
+                try:
+                    self._voice_rec = recorder.Recorder().start()
+                except recorder.RecorderError as e:
+                    raise ApiError(502, str(e))
+                threading.Thread(target=lambda: self.voice.quick.ensure(wait=False), daemon=True).start()  # load while you talk
+        return {"listening": True}
+
+    def voice_stop(self, notify: bool = False) -> dict:
+        with self._voice_lock:
+            rec, self._voice_rec = self._voice_rec, None
+        if rec is None:
+            return {"text": "", "kind": None}
+        parts = rec.stop()
+        audio = parts.get("mic")
+        if audio is None or not recorder.has_speech(audio, 0.3):
+            if notify:
+                toast("🎙 Didn't hear anything", "Hold Ctrl+Alt+R while you speak, then let go.")
+            return {"text": "", "kind": None, "error": "Didn't hear anything"}
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = recorder.write_wav(Path(tmp) / "voice.wav", audio)
+            try:
+                text = self.voice.quick_text(wav, self.cfg.voice_language, self.cfg.voice_translate)
+            except VoiceError as e:
+                raise ApiError(502, str(e))
+        if not text:
+            return {"text": "", "kind": None, "error": "Couldn't make out any words"}
+        res = self.capture_text(text, source="voice")
+        item = res.get("item") or {}
+        if notify:
+            toast("🎙 Saved", f"{res['kind'].title()}: {item.get('title') or item.get('body') or item.get('name') or text}"[:200],
+                  on_click=self.pad.open)
+        self.pad.push_js("window.margin && margin.refresh(true)")
+        return {"text": text, "kind": res["kind"], "item": item}
+
+    # -- meeting notes ---------------------------------------------------------------------
+    def meeting_start(self, body: dict) -> dict:
+        if not self.voice.status()["ready"]:
+            raise ApiError(409, "Set up voice in Settings first")
+        with self._voice_lock:
+            if self._meeting or self._voice_rec:
+                raise ApiError(409, "Already recording")
+            now = now_ts()
+            title = str(body.get("title") or "").strip() or meetings.calendar_title(self.store, now - 900, now + 900)
+            try:
+                rec = recorder.Recorder(loopback=True).start()
+            except recorder.RecorderError as e:
+                raise ApiError(502, str(e))
+            row = meetings.start_row(self.store, title)
+            self._meeting = {"id": row["id"], "start": row["start_ts"], "title": title, "rec": rec}
+        self.changed()
+        return self.voice_state()
+
+    def meeting_stop(self) -> dict:
+        with self._voice_lock:
+            m, self._meeting = self._meeting, None
+        if not m:
+            raise ApiError(409, "No meeting is being recorded")
+        parts = m["rec"].stop()
+        folder = DATA_DIR / "meetings"
+        # a side with no speech is never sent to Whisper (it invents words from silence)
+        mic = (recorder.write_wav(folder / f"meeting-{m['id']}-you.wav", parts["mic"])
+               if parts.get("mic") is not None and recorder.has_speech(parts["mic"]) else None)
+        sysw = (recorder.write_wav(folder / f"meeting-{m['id']}-them.wav", parts["system"])
+                if parts.get("system") is not None and recorder.has_speech(parts["system"]) else None)
+        self.store.update("meeting_notes", m["id"], {"end_ts": now_ts(), "status": "transcribing"})
+
+        def work() -> None:
+            try:
+                ready = self.cfg.ai_enabled and self._ai_ready()
+                if ready:
+                    self._ai_jobs.add("meeting")
+                note = meetings.process(self.store, self.voice, self.ai, m["id"], mic, sysw, self.cfg.voice_language, ready)
+                n = sum(1 for a in json.loads(note["actions"] or "[]") if a.get("task_id"))
+                toast("📝 Meeting notes ready", (m["title"] or "Your call") + (f" · {n} task{'s' if n != 1 else ''} added" if n else ""),
+                      on_click=self.pad.open)
+            except Exception as e:  # noqa: BLE001
+                log.warning("meeting notes failed: %s", e)
+                toast("📝 Meeting notes failed", str(e)[:150])
+            finally:
+                self._ai_jobs.discard("meeting")
+                self.changed()
+                self.pad.push_js("window.margin && margin.refresh(true)")
+
+        threading.Thread(target=work, daemon=True, name="meeting-notes").start()
+        self.changed()
+        return {"id": m["id"], "status": "transcribing"}
+
+    def _meeting_names(self) -> dict:
+        return {c["id"]: c["company"] or c["name"] for c in self.store.rows("clients")}
+
+    def meetings_on(self, start: int, end: int) -> list[dict]:
+        names = self._meeting_names()
+        rows = self.store.q("""SELECT id, title, start_ts, end_ts, client_id, status, summary, error, actions, decisions,
+                               '[]' AS transcript, created_at, updated_at, deleted_at FROM meeting_notes
+                               WHERE deleted_at IS NULL AND status<>'recording' AND start_ts>=? AND start_ts<? ORDER BY start_ts""",
+                            (start, end))
+        return [meetings.view(r, names) for r in rows]
+
+    def meeting_get(self, mid: int) -> dict:
+        row = self.store.get("meeting_notes", mid)
+        if not row or row["deleted_at"]:
+            raise ApiError(404, "No such meeting")
+        return meetings.view(row, self._meeting_names())
+
+    def meeting_delete(self, mid: int, undo: bool = False) -> None:
+        self.store.soft_delete("meeting_notes", mid, undo)
+        self.changed()
 
     # -- calendars ------------------------------------------------------------------------
     _cal_last = 0.0
@@ -607,6 +746,10 @@ class Margin(ModulesMixin):
         for key in ("phone_enabled", "phone_hide_text", "tracking_enabled", "ai_enabled", "island_autohide"):
             if key in body:
                 setattr(self.cfg, key, bool(body[key]))
+        if body.get("voice_language") in VOICE_LANGUAGES:
+            self.cfg.voice_language = body["voice_language"]
+        if "voice_translate" in body:
+            self.cfg.voice_translate = bool(body["voice_translate"])
         if "calendar_urls" in body:
             raw = body["calendar_urls"]
             items = raw if isinstance(raw, list) else str(raw).splitlines()
@@ -1022,6 +1165,10 @@ class Margin(ModulesMixin):
             raise ApiError(502, str(e))
 
     def quit(self) -> None:
+        try:
+            self.voice.quick.stop()  # don't leave the speech server holding GPU memory
+        except Exception:  # noqa: BLE001
+            pass
         log.info("quitting")
         self.stopping.set()
         self.wake.set()
