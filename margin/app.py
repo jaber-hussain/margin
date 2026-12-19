@@ -219,6 +219,8 @@ class Margin(ModulesMixin):
                 "island_autohide": self.cfg.island_autohide,
                 "ai_model": self.cfg.ai_model,
                 "distractions": self.cfg.distractions or focus.DEFAULT_DISTRACTIONS,
+                "glass": self.cfg.glass,
+                "glass_intensity": self.cfg.glass_intensity,
                 "work_start": self.cfg.work_start,
                 "work_end": self.cfg.work_end,
                 "inbox_enabled": self.cfg.inbox_enabled,
@@ -803,6 +805,13 @@ class Margin(ModulesMixin):
             self.ai.model = self.cfg.ai_model
         if "distractions" in body:
             self.cfg.distractions = ", ".join(focus.words(str(body["distractions"])))
+        if "glass" in body:
+            self.cfg.glass = bool(body["glass"])
+        if "glass_intensity" in body:
+            try:
+                self.cfg.glass_intensity = max(0, min(100, int(body["glass_intensity"])))
+            except (TypeError, ValueError):
+                pass
         for key in ("work_start", "work_end"):
             if key in body and re.match(r"^\d{1,2}:\d{2}$", str(body[key]).strip()):
                 h, m = str(body[key]).strip().split(":")

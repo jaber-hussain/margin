@@ -103,6 +103,7 @@
     const editing = ae && ae.closest && ae.closest(".scroll") && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable);
     if (!editing || force === true) renderViews();
     renderFooter();
+    if (S.settings && !$("st-glass-level").matches(":active")) applyGlass(S.settings.glass !== false, S.settings.glass_intensity ?? 55);
     if (!$("settings").classList.contains("hidden")) renderSettings();
   }
 
@@ -994,6 +995,18 @@
     refresh();
   });
 
+  // ---------------------------------------------------------------- glass
+  // On/off and Clear..Tinted, like iOS 26.1. The page's own see-through layer and Windows' blur behind the
+  // window both follow the slider; dragging previews live, letting go saves.
+  let glassSent = "";
+  function applyGlass(on, level, push = true) {
+    const live = !!TAURI || new URLSearchParams(location.search).get("glass") === "1";  // a plain browser has no blur behind
+    document.documentElement.classList.toggle("glass", !!on && live);
+    document.documentElement.style.setProperty("--glass-a", (0.32 + 0.62 * Math.max(0, Math.min(100, level)) / 100).toFixed(3));
+    const key = `${on}|${level}`;
+    if (push && TAURI && key !== glassSent) { glassSent = key; TAURI.invoke("set_glass", { on: !!on, level: Math.round(level) }).catch(() => {}); }
+  }
+
   // ---------------------------------------------------------------- theme
   const darkMQ = matchMedia("(prefers-color-scheme: dark)");
   let themePref = localStorage.getItem("margin-theme") || "system";
@@ -1031,6 +1044,10 @@
     $("st-hide").checked = st.phone_hide_text;
     $("st-track").checked = st.tracking_enabled;
     if (document.activeElement !== $("st-work-start")) $("st-work-start").value = st.work_start || "09:00";
+    $("st-glass").checked = st.glass !== false;
+    $("st-glass-more").classList.toggle("hidden", st.glass === false);
+    if (document.activeElement !== $("st-glass-level")) $("st-glass-level").value = st.glass_intensity ?? 55;
+    applyGlass(st.glass !== false, st.glass_intensity ?? 55);
     if (document.activeElement !== $("st-distract")) $("st-distract").value = st.distractions || "";
     if (document.activeElement !== $("st-work-end")) $("st-work-end").value = st.work_end || "18:00";
     $("st-inbox").checked = !!st.inbox_enabled;
@@ -1107,6 +1124,12 @@
   $("st-phone").addEventListener("change", (e) => api("POST", "/api/settings", { phone_enabled: e.target.checked }).then(() => refresh()));
   $("st-hide").addEventListener("change", (e) => api("POST", "/api/settings", { phone_hide_text: e.target.checked }).then(() => refresh()));
   $("st-track").addEventListener("change", (e) => api("POST", "/api/settings", { tracking_enabled: e.target.checked }).then(() => refresh()));
+  $("st-glass").addEventListener("change", async (e) => {
+    applyGlass(e.target.checked, Number($("st-glass-level").value));
+    await api("POST", "/api/settings", { glass: e.target.checked }); refresh();
+  });
+  $("st-glass-level").addEventListener("input", (e) => applyGlass(true, Number(e.target.value)));
+  $("st-glass-level").addEventListener("change", (e) => api("POST", "/api/settings", { glass_intensity: Number(e.target.value) }).then(() => refresh()));
   $("b-distract-save").addEventListener("click", async () => {
     await api("POST", "/api/settings", { distractions: $("st-distract").value }); toastMsg("Distractions saved"); refresh();
   });

@@ -35,7 +35,8 @@ struct Shell {
     root: PathBuf,
     data: PathBuf,
     core_exe: Option<PathBuf>,
-    glass: bool,
+    glass: Mutex<bool>,
+    glass_level: Mutex<u8>, // 0 = clear (most see-through) .. 100 = tinted (most solid), like iOS
     dark: Mutex<bool>,
     port: u16,
     token: String,
@@ -224,7 +225,7 @@ fn watch_core(app: AppHandle) {
             }
             if !loaded && core_ready(s.port) {
                 if let Some(w) = pad(&app) {
-                    let url = format!("http://127.0.0.1:{}/{}", s.port, if s.glass { "?glass=1" } else { "" });
+                    let url = format!("http://127.0.0.1:{}/{}", s.port, if *s.glass.lock().unwrap() { "?glass=1" } else { "" });
                     if let Ok(u) = tauri::Url::parse(&url) {
                         let _ = w.navigate(u);
                         loaded = true;
@@ -269,9 +270,7 @@ fn apply_mode(app: &AppHandle, mode: &str) -> Result<String, String> {
 /// Frosted glass on the open pad and the side strip; the top island draws its own shape on a clear window.
 fn refresh_effects(app: &AppHandle) {
     let s = app.state::<Shell>();
-    if !s.glass {
-        return;
-    }
+    let (glass, level) = (*s.glass.lock().unwrap(), *s.glass_level.lock().unwrap());
     let (island, mode) = {
         let d = s.dock.lock().unwrap();
         match d.as_ref() {
@@ -281,10 +280,10 @@ fn refresh_effects(app: &AppHandle) {
     };
     let dark = *s.dark.lock().unwrap();
     if let Some(w) = pad(app) {
-        if island && (mode == "strip" || mode == "tucked") {
+        if !glass || (island && (mode == "strip" || mode == "tucked")) {
             let _ = w.set_effects(None::<tauri::utils::config::WindowEffectsConfig>);
         } else {
-            let _ = w.set_effects(glass_effect(dark));
+            let _ = w.set_effects(glass_effect(dark, level));
         }
     }
 }
@@ -365,9 +364,23 @@ fn set_placement(app: AppHandle, placement: String) -> Result<String, String> {
     Ok(placement)
 }
 
-fn glass_effect(dark: bool) -> tauri::utils::config::WindowEffectsConfig {
-    let tint = if dark { Color(12, 12, 15, 150) } else { Color(246, 246, 248, 150) };
+/// Windows acrylic behind the pad. The tint's strength follows the Clear..Tinted slider (like iOS 26.1):
+/// clear lets the desktop show through, tinted is nearly solid and easiest to read.
+fn glass_effect(dark: bool, level: u8) -> tauri::utils::config::WindowEffectsConfig {
+    let a = (25.0 + (level.min(100) as f32) * 2.05) as u8; // 25..230
+    let tint = if dark { Color(14, 14, 18, a) } else { Color(244, 244, 247, a) };
     EffectsBuilder::new().effect(Effect::Acrylic).color(tint).build()
+}
+
+/// Settings: glass on/off and its strength, applied at once.
+#[tauri::command]
+fn set_glass(app: AppHandle, on: bool, level: u8) {
+    {
+        let s = app.state::<Shell>();
+        *s.glass.lock().unwrap() = on;
+        *s.glass_level.lock().unwrap() = level.min(100);
+    }
+    refresh_effects(&app);
 }
 
 #[tauri::command]
@@ -421,13 +434,15 @@ fn main() {
     let theme = cfg.get("theme").and_then(|v| v.as_str()).unwrap_or("system").to_string();
     let autohide = cfg.get("island_autohide").and_then(|v| v.as_bool()).unwrap_or(false);
     let glass = cfg.get("glass").and_then(|v| v.as_bool()).unwrap_or(true);
+    let glass_level = cfg.get("glass_intensity").and_then(|v| v.as_u64()).unwrap_or(55).min(100) as u8;
     let first_hotkey = cfg.get("hotkey").and_then(|v| v.as_str()).unwrap_or("ctrl+alt+space").to_string();
 
     let shell = Shell {
         root: root.clone(),
         data: data.clone(),
         core_exe,
-        glass,
+        glass: Mutex::new(glass),
+        glass_level: Mutex::new(glass_level),
         port,
         token: new_token(),
         hotkey_label: Mutex::new(String::new()),
@@ -458,7 +473,7 @@ fn main() {
         )
         .manage(shell)
         .invoke_handler(tauri::generate_handler![
-            set_mode, get_mode, focus_pad, open_data, quit_app, set_theme, set_placement, get_autostart, set_autostart,
+            set_mode, get_mode, focus_pad, open_data, quit_app, set_theme, set_glass, set_placement, get_autostart, set_autostart,
             app_info
         ])
         .setup(move |app| {
@@ -505,7 +520,7 @@ fn main() {
                 .focused(false);
             if glass {
                 // Windows acrylic: the pad blurs whatever is behind it (frosted glass).
-                builder = builder.effects(glass_effect(true));
+                builder = builder.effects(glass_effect(true, glass_level));
             }
             let window = builder.build()?;
             let hwnd = window.hwnd()?.0 as isize;

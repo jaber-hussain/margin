@@ -14,6 +14,7 @@
     "allow-open-data",
     "allow-quit-app",
     "allow-set-theme",
+    "allow-set-glass",
     "allow-set-placement",
     "allow-get-autostart",
     "allow-set-autostart",

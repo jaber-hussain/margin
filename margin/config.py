@@ -41,6 +41,7 @@ class Config:
     island_autohide: bool = False  # island tucks into a thin line until the mouse touches the top edge
     theme: str = "system"  # "system", "light" or "dark"
     glass: bool = True   # frosted-glass (acrylic) window; set false if it looks wrong on your PC
+    glass_intensity: int = 55  # 0 = clear (see-through) .. 100 = tinted (nearly solid), like iOS
     backup_dir: str = ""  # empty = <data folder>/backups; set another drive for real safety
     backup_keep: int = 30
     offsite_dir: str = ""   # second, encrypted copy (another drive, or a Google Drive / OneDrive folder)

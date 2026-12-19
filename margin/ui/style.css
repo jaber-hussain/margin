@@ -693,3 +693,59 @@ button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1p
 .tr-line { padding: 2px 0; }
 .tr-line b.you { color: var(--accent); }
 .tr-line b.them { color: var(--blue); }
+
+/* ==========================================================================
+   iOS-style glass (Settings: Glass on/off, Clear..Tinted)
+   Windows blurs the desktop behind the window; the page adds what makes glass read as glass:
+   a see-through fill whose strength follows the slider (--glass-a), a bright specular edge along the top
+   where light would hit it, hairline light borders and soft depth on panes, and stronger text when the glass
+   is clear so it stays legible (as Apple tunes tint for legibility).
+   ========================================================================== */
+html { --glass-a: 0.66; }
+html.glass body { background: rgb(14 14 18 / var(--glass-a)); border-left-color: rgba(255, 255, 255, 0.10); }
+html[data-theme="light"].glass body { background: rgb(244 244 247 / var(--glass-a)); border-left-color: rgba(255, 255, 255, 0.7); }
+
+/* light catching the glass: a bright top edge fading down, plus a faint rim all round */
+html.glass body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 40; border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0, rgba(255, 255, 255, 0.02) 90px, transparent 220px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+html[data-theme="light"].glass body::after {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0, rgba(255, 255, 255, 0.15) 90px, transparent 240px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+
+/* glass panes on the glass: lighter fill, light hairline, a top highlight and soft depth */
+html.glass :is(.capture, .card, .stat, .bill, .pl-row, .bd-col, .tabs, .alert-card) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 6px 18px rgba(0, 0, 0, 0.16);
+}
+html[data-theme="light"].glass :is(.capture, .card, .stat, .bill, .pl-row, .bd-col, .tabs, .alert-card) {
+  background: rgba(255, 255, 255, 0.52);
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 6px 18px rgba(28, 28, 48, 0.07);
+}
+html.glass .tabs button.on { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.25); }
+html.glass .capture:focus-within { background: rgba(255, 255, 255, 0.09); }
+html[data-theme="light"].glass .capture:focus-within { background: rgba(255, 255, 255, 0.8); }
+
+/* sheets and settings are glass too, a little more solid so long text stays readable */
+html.glass .sheet { background: rgb(18 18 22 / min(0.97, calc(var(--glass-a) + 0.14))); }
+html[data-theme="light"].glass .sheet { background: rgb(248 248 250 / min(0.98, calc(var(--glass-a) + 0.14))); }
+
+/* legibility: secondary text a step stronger on glass */
+html.glass { --text-2: #b9b9c3; --text-3: #8b8b96; }
+html[data-theme="light"].glass { --text-2: #4b4b55; --text-3: #6d6d77; }
+
+/* the Clear..Tinted slider */
+.glass-slider { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; font-size: 12px; color: var(--text-2); }
+.glass-slider input[type=range] { flex: 1; accent-color: var(--accent); }
+/* the island at the top draws its own shape: no glass rim there */
+html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"])::after { display: none; }
+/* small labels over busy backgrounds: a touch more contrast and a soft shadow on dark glass (iOS boosts
+   contrast the same way where glass gets clear) */
+html.glass .tabs button { color: var(--text-2); }
+html.glass:not([data-theme="light"]) :is(.tabs button, .muted, .tiny, .group h4, .cap-hint) { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+html[data-theme="light"].glass :is(.tabs button, .group h4) { text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6); }
