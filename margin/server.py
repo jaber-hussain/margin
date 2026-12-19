@@ -107,6 +107,11 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", r"/api/clients/(\d+)/salary", lambda body, cid: app.salary_received(int(cid), body))
 
     add("POST", "/api/timesheet", lambda body: app.timesheet_export(body))
+    add("POST", "/api/backup/offsite", lambda body: app.offsite_setup(body))
+    add("POST", "/api/backup/offsite/off", lambda body: app.offsite_off())
+    add("POST", "/api/backup/offsite/now", lambda body: app.offsite_now())
+    add("GET", "/api/backups", lambda body: app.backups_list())
+    add("POST", "/api/restore", lambda body: app.restore_stage(body))
     add("POST", "/api/fx", lambda body: app.fx_set(body))
     add("POST", "/api/fx/fetch", lambda body: app.fx_fetch())
 

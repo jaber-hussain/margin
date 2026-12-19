@@ -202,6 +202,21 @@
       <button class="small" id="b-backup">Back up now</button>
     </div>
     <p class="muted tiny" id="st-backup-last"></p>
+    <div class="sub-h">Second copy, encrypted</div>
+    <p class="muted tiny">Also keep a locked copy somewhere else: another drive, or a Google Drive or OneDrive folder. Only your passphrase can open it, on this PC or a new one. Keep the passphrase safe: without it the copy can't be opened.</p>
+    <div id="st-offsite-off">
+      <label class="field">Folder <input id="st-offsite-dir" placeholder="G:\My Drive\Margin"></label>
+      <label class="field">Passphrase (8+ characters) <input id="st-offsite-pass" type="password" autocomplete="new-password"></label>
+      <label class="field">Passphrase again <input id="st-offsite-pass2" type="password" autocomplete="new-password"></label>
+      <button class="small" id="b-offsite-on">Turn on</button>
+    </div>
+    <div id="st-offsite-on" class="hidden">
+      <p class="muted tiny" id="st-offsite-info"></p>
+      <div class="row gap"><button class="small" id="b-offsite-now">Copy now</button><button class="small ghost" id="b-offsite-off">Turn off</button></div>
+    </div>
+    <div class="sub-h">Restore</div>
+    <p class="muted tiny" id="st-restore-info">Bring back everything from an earlier copy. Your current data is kept aside, not deleted.</p>
+    <button class="small" id="b-restore">Restore from a backup…</button>
 
     <h3 data-ic="note">Import notes</h3>
     <p class="muted">Paste your old Sticky Notes here. Put a blank line or <code>---</code> between notes.</p>

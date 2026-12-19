@@ -452,6 +452,39 @@
   }
   M.openInvoice = openInvoice;
 
+  // =============================================================== RESTORE
+  async function openRestore() {
+    const list = await api("GET", "/api/backups");
+    const size = (n) => n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+    const body = openSheet("Restore from a backup", `
+      <p class="muted tiny">Pick a copy. Margin checks it first, then swaps it in the next time it starts. What you have now is kept as a file in the data folder, not deleted.</p>
+      ${list.map((b, i) => `<label class="card restore-pick"><input type="radio" name="rb" value="${i}" style="width:auto">
+        <span><b>${esc(b.name.replace(/^margin-|\.db(\.enc)?$/g, ""))}</b> · ${esc(b.kind)} · ${size(b.size)}<br><span class="muted tiny">${esc(b.path)}</span></span></label>`).join("")
+        || '<div class="empty"><b>No backups found.</b>Margin makes one every day; check back tomorrow.</div>'}
+      <label class="field hidden" id="rs-pass-f">Passphrase for the encrypted copy <input id="rs-pass" type="password" autocomplete="off"></label>
+      ${list.length ? '<div class="row gap"><button class="small primary" data-rs="go">Restore this copy</button></div>' : ""}`);
+    body.onchange = () => {
+      const pick = body.querySelector("input[name=rb]:checked");
+      $("rs-pass-f").classList.toggle("hidden", !(pick && list[pick.value].encrypted));
+    };
+    body.onclick = async (e) => {
+      const b = e.target.closest("[data-rs]"); if (!b) return;
+      const pick = body.querySelector("input[name=rb]:checked");
+      if (!pick) return toastMsg("Pick a copy first");
+      const item = list[pick.value];
+      if (!confirm(`Replace everything in Margin with the copy from ${item.name}?\n\nYour current data is kept aside as a file in the data folder.`)) return;
+      b.innerHTML = '<span class="spin"></span>Checking the copy…';
+      try {
+        const r = await api("POST", "/api/restore", { path: item.path, passphrase: ($("rs-pass") || {}).value || "" });
+        body.innerHTML = `<div class="brief"><div class="h">${ic("check")}<span>Ready to restore</span></div>
+          <p class="muted">The copy is fine: ${r.counts.notes} notes, ${r.counts.tasks} tasks, ${r.counts.clients} clients.</p>
+          <p>Quit Margin from the tray icon, then open it again. It will start with this copy.</p></div>`;
+        M.refresh(true);
+      } catch (err) { toastMsg(err.message); b.textContent = "Restore this copy"; }
+    };
+  }
+  M.openRestore = openRestore;
+
   // ================================================================= RATES
   function openRates() {
     const h = D.data.home;

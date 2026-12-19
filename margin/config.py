@@ -43,6 +43,10 @@ class Config:
     glass: bool = True   # frosted-glass (acrylic) window; set false if it looks wrong on your PC
     backup_dir: str = ""  # empty = <data folder>/backups; set another drive for real safety
     backup_keep: int = 30
+    offsite_dir: str = ""   # second, encrypted copy (another drive, or a Google Drive / OneDrive folder)
+    offsite_keep: int = 14
+    offsite_salt: str = ""
+    offsite_key: str = ""   # protected by Windows (DPAPI); the passphrase is never stored
     # Phone push (ntfy). Topic is generated on first run.
     ntfy_server: str = "https://ntfy.sh"
     ntfy_topic: str = ""

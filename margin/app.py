@@ -21,7 +21,8 @@ from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
 from .ai_setup import Setup as AISetup
-from .backup import backup_if_due
+from . import backup as backups
+from .backup import BackupError, backup_if_due
 from .capture import guess
 from .config import DATA_DIR, Config, load_config
 from .db import Store, now_ts
@@ -162,6 +163,7 @@ class Margin(ModulesMixin):
                 last_backup_check = time.time()
                 try:
                     backup_if_due(self.store, self.cfg.backup_dir, self.cfg.backup_keep)
+                    backups.offsite_copy(self.store, self.cfg)
                     self.store.prune_activity(now_ts() - self.cfg.activity_keep_days * 86400)
                     if billing.retainer_reminders(self.store):
                         self.changed()
@@ -214,6 +216,10 @@ class Margin(ModulesMixin):
             "phone_status": self.engine.phone_status,
             "backup": {
                 "last_day": self.store.get_kv("last_backup_day"),
+                "offsite_dir": self.cfg.offsite_dir if self.cfg.offsite_key else "",
+                "offsite_last": self.store.get_kv("last_offsite_day"),
+                "offsite_error": self.store.get_kv("last_offsite_error") or "",
+                "restore_pending": (DATA_DIR / backups.PENDING).exists(),
                 "last_path": self.store.get_kv("last_backup_path"),
             },
             "data_dir": str(DATA_DIR),
@@ -421,6 +427,35 @@ class Margin(ModulesMixin):
     def backup_now(self) -> dict:
         path = backup_if_due(self.store, self.cfg.backup_dir, self.cfg.backup_keep, force=True)
         return {"path": str(path)}
+
+    def offsite_setup(self, body: dict) -> dict:
+        try:
+            backups.setup_offsite(self.cfg, str(body.get("folder", "")), str(body.get("passphrase", "")))
+        except BackupError as e:
+            raise ApiError(400, str(e))
+        path = backups.offsite_copy(self.store, self.cfg, force=True)
+        if not path:
+            raise ApiError(502, self.store.get_kv("last_offsite_error") or "The first encrypted copy failed")
+        return {"path": str(path)}
+
+    def offsite_off(self) -> None:
+        self.cfg.offsite_dir = self.cfg.offsite_key = self.cfg.offsite_salt = ""
+        self.cfg.save()
+
+    def offsite_now(self) -> dict:
+        path = backups.offsite_copy(self.store, self.cfg, force=True)
+        if not path:
+            raise ApiError(502, self.store.get_kv("last_offsite_error") or "Turn the encrypted copy on first")
+        return {"path": str(path)}
+
+    def backups_list(self) -> list[dict]:
+        return backups.list_backups(self.store, self.cfg)
+
+    def restore_stage(self, body: dict) -> dict:
+        try:
+            return backups.stage_restore(DATA_DIR, str(body.get("path", "")), str(body.get("passphrase", "")))
+        except BackupError as e:
+            raise ApiError(400, str(e))
 
     def import_text(self, text: str) -> dict:
         text = (text or "").replace("\r\n", "\n").strip()
@@ -795,6 +830,10 @@ def main(argv: list[str] | None = None) -> None:
         log.info("Margin is already running")
         return
 
+    try:
+        backups.apply_pending_restore(DATA_DIR)  # a restore chosen last time finishes now, before the DB opens
+    except OSError as e:
+        log.error("couldn't finish the restore: %s", e)
     store = Store(DATA_DIR / "margin.db")
     app = Margin(cfg, store, token=os.environ.get("MARGIN_TOKEN") or None, headless=True)
     server = Server(app, cfg.port, app.token)

@@ -893,6 +893,14 @@
       : `Not ready: ${ai.reason || "unknown"}. Run scripts\\install-ai.ps1`;
     if (document.activeElement !== $("st-backup-dir")) $("st-backup-dir").value = st.backup_dir;
     $("st-backup-last").textContent = S.backup.last_day ? `Last backup: ${S.backup.last_day} · ${S.backup.last_path}` : "No backup yet.";
+    const off = !!S.backup.offsite_dir;
+    $("st-offsite-off").classList.toggle("hidden", off);
+    $("st-offsite-on").classList.toggle("hidden", !off);
+    $("st-offsite-info").textContent = off ? `On · ${S.backup.offsite_dir}` + (S.backup.offsite_last ? ` · last copy ${S.backup.offsite_last}` : "")
+      + (S.backup.offsite_error ? ` · last problem: ${S.backup.offsite_error}` : "") : "";
+    $("st-restore-info").textContent = S.backup.restore_pending
+      ? "A restore is ready. Quit Margin from the tray icon and open it again to finish."
+      : "Bring back everything from an earlier copy. Your current data is kept aside, not deleted.";
     $("st-hotkey").textContent = S.hotkey.replace(/\b\w/g, (c) => c.toUpperCase());
     $("st-data").textContent = S.data_dir;
     const ps = S.phone_status;
@@ -962,6 +970,27 @@
     await api("POST", "/api/settings", { new_topic: true });
     await refresh(); toastMsg("New topic made. Subscribe to it in the ntfy app.");
   });
+  $("b-offsite-on").addEventListener("click", async () => {
+    const p1 = $("st-offsite-pass").value, p2 = $("st-offsite-pass2").value;
+    if (p1 !== p2) return toastMsg("The passphrases don't match");
+    const b = $("b-offsite-on"); b.innerHTML = '<span class="spin"></span>Encrypting the first copy…';
+    try {
+      const r = await api("POST", "/api/backup/offsite", { folder: $("st-offsite-dir").value, passphrase: p1 });
+      $("st-offsite-pass").value = $("st-offsite-pass2").value = "";
+      toastMsg("Encrypted copy saved: " + r.path.split("\\").pop());
+    } catch (e) { toastMsg(e.message); }
+    b.textContent = "Turn on"; refresh();
+  });
+  $("b-offsite-now").addEventListener("click", async () => {
+    try { const r = await api("POST", "/api/backup/offsite/now"); toastMsg("Encrypted copy saved: " + r.path.split("\\").pop()); }
+    catch (e) { toastMsg(e.message); }
+    refresh();
+  });
+  $("b-offsite-off").addEventListener("click", async () => {
+    await api("POST", "/api/backup/offsite/off"); toastMsg("Encrypted copy turned off (copies already made stay where they are)"); refresh();
+  });
+  $("b-restore").addEventListener("click", () => M.openRestore());
+
   $("b-backup-save").addEventListener("click", async () => {
     await api("POST", "/api/settings", { backup_dir: $("st-backup-dir").value }); toastMsg("Backup folder saved"); refresh();
   });
