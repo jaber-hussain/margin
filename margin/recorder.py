@@ -56,6 +56,15 @@ class _Stream:
         except Exception:  # a device unplugged mid-recording
             pass
 
+    def raw_peak(self) -> float:
+        """Loudest moments of the raw input, 0..1 (99.9th percentile, so a single click doesn't count)."""
+        with self.lock:
+            data = b"".join(d for _, d in self.chunks)
+        if not data:
+            return 0.0
+        a = np.abs(np.frombuffer(data, dtype=np.int16).astype(np.float32))
+        return float(np.percentile(a, 99.9)) / 32768
+
     def samples(self, t0: float, t1: float) -> np.ndarray:
         """Mono 16 kHz int16. Chunks are joined in order; the callback times wobble by a few milliseconds, so
         they're only used to put silence where the stream really paused (the PC's sound stops while nothing
@@ -130,6 +139,7 @@ class Recorder:
         self.streams: list[_Stream] = []
         self.t0 = 0.0
         self.started_at = 0
+        self.raw_peak = 0.0
 
     def start(self) -> "Recorder":
         pa = _pa()
@@ -160,6 +170,8 @@ class Recorder:
         t1 = time.monotonic()
         for s in self.streams:
             s.close()
+        mic = next((s for s in self.streams if s.name == "mic"), None)
+        self.raw_peak = mic.raw_peak() if mic else 0.0  # how loud you were before Margin lifted the level
         out = {s.name: s.samples(self.t0, t1) for s in self.streams}
         if self.p is not None:
             self.p.terminate()

@@ -280,7 +280,10 @@
     const r = await api("GET", "/api/voice/last");
     $("st-voice-last").innerHTML = r.audio
       ? `<audio controls src="${r.audio}" style="width:100%;margin-top:6px"></audio><p class="muted tiny">Understood as: <b>${esc(r.text || "(nothing)")}</b> · ${esc(ago(r.at))}</p>
-         <p class="muted tiny">If the recording itself sounds bad, check the microphone in Windows Sound settings. If it sounds fine but the words are wrong, try picking your language above.</p>`
+         ${r.mic_level ? `<p class="tiny ${r.mic_quiet ? "warn" : "muted"}">Microphone level: ${Math.round(r.mic_level * 100)}%${r.mic_quiet
+           ? " (too quiet). Windows Settings → System → Sound → your microphone → raise Input volume to 80–100%, and speak a hand's width from the mic. A quiet mic is the most common reason words come out wrong."
+           : " (good)."}</p>` : ""}
+         <p class="muted tiny">Short phrases with no context (like "mic check 1 2 3") are the hardest; normal sentences ("remind me to call Ahmed tomorrow at 5") come out much better. Setting the language to English helps if you speak English.</p>`
       : `<p class="muted tiny">No clip yet. Hold Ctrl+Alt+R, or press the mic in the capture box, and say something.</p>`;
   });
   $("st-voice-lang").addEventListener("change", (e) => api("POST", "/api/settings", { voice_language: e.target.value }).then(() => refresh()));

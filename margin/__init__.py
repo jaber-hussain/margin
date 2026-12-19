@@ -1,3 +1,3 @@
 """Margin: a personal always-on desktop pad (notes, tasks, reminders, and more)."""
 
-__version__ = "0.5.2"
+__version__ = "0.5.3"

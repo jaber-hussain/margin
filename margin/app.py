@@ -443,7 +443,9 @@ class Margin(ModulesMixin):
         wav = self.voice.dir / "last.wav"
         if not wav.is_file():
             return {"text": "", "audio": ""}
+        peak = float(self.store.get_kv("voice_last_raw_peak") or 0)
         return {"text": self.store.get_kv("voice_last_text") or "", "at": int(wav.stat().st_mtime),
+                "mic_level": round(peak, 3), "mic_quiet": 0 < peak < 0.1,
                 "audio": "data:audio/wav;base64," + base64.b64encode(wav.read_bytes()).decode()}
 
     def voice_upgrade(self) -> dict:
@@ -480,6 +482,7 @@ class Margin(ModulesMixin):
             # the last clip stays on this PC (overwritten each time) so you can hear what Margin heard
             recorder.write_wav(self.voice.dir / "last.wav", audio)
             self.store.set_kv("voice_last_text", "")
+            self.store.set_kv("voice_last_raw_peak", str(rec.raw_peak))
         if audio is None or not recorder.has_speech(audio, 0.3):
             if notify:
                 toast("🎙 Didn't hear anything", "Hold Ctrl+Alt+R while you speak, then let go.")
