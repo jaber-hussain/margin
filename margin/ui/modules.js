@@ -317,6 +317,9 @@
       <div class="stat"><div class="v">${money(e.last_month, cur)}</div><div class="k">last month</div></div>
       <div class="stat"><div class="v">${money(e.outstanding, cur)}</div><div class="k">${e.outstanding_count} unpaid${e.overdue ? ` · <span style="color:var(--red)">${e.overdue} overdue</span>` : ""}</div></div>
     </div>
+    ${d.home ? `<div class="home-line"><span>In ${esc(d.home.currency)} this month: received <b>${money(d.home.received, d.home.currency)}</b> · expected <b>${money(d.home.expected, d.home.currency)}</b>${d.home.unpaid ? ` · unpaid ${money(d.home.unpaid, d.home.currency)}` : ""}</span>
+      <button class="small ghost" data-m="rates">Rates</button>
+      ${d.home.missing.length ? `<div class="warn tiny" style="width:100%">No rate yet for ${esc(d.home.missing.join(", "))}, so it's left out. Press Rates.</div>` : ""}</div>` : ""}
     <div class="bars">${e.months.map((m) => `<div><i style="height:${(m.total / max) * 100}%"></i>${esc(m.month)}</div>`).join("")}</div>
     <div class="mod-bar" style="margin-top:12px"><button class="small ghost" data-m="weekly">${ic("history")}Weekly reports</button><div class="seg">${[["week", "This week"], ["month", "This month"], ["last_month", "Last month"]].map(([k, l]) => `<button data-m="period" data-p="${k}" class="${D.period === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
     <div class="group"><h4>Hours tracked this ${D.period === "week" ? "week" : "month"}</h4>`;
@@ -376,6 +379,7 @@
     }
     if (a === "inv") return openInvoice(Number(b.dataset.id));
     if (a === "weekly") return openWeekly();
+    if (a === "rates") return openRates();
     if (a === "pay-del") {
       const pid = b.dataset.id;
       await api("DELETE", `/api/t/payments/${pid}`); loadDesk();
@@ -435,6 +439,37 @@
     };
   }
   M.openInvoice = openInvoice;
+
+  // ================================================================= RATES
+  function openRates() {
+    const h = D.data.home;
+    const body = openSheet(`Rates into ${h.currency}`, `
+      <p class="muted tiny">Payments are counted at the rate of the day they arrived; money still expected at the latest rate.</p>
+      ${h.rates.map((r) => `<div class="rate-row"><span>1 ${esc(r.currency)} =</span>
+        <input type="number" step="any" data-r="${esc(r.currency)}" value="${r.rate != null ? Number(r.rate.toFixed(2)) : ""}" placeholder="rate" class="inline-in">
+        <span>${esc(h.currency)}</span><span class="muted tiny">${r.day ? `${esc(r.day)} · ${esc(r.source)}` : "not set"}</span></div>`).join("") || '<div class="muted">No other currencies in use yet.</div>'}
+      <div class="row gap" style="margin-top:8px"><button class="small primary" data-r="save">Save rates</button>
+        <button class="small" data-r="fetch">Get today's rates</button></div>
+      <label class="row" style="margin-top:8px"><input type="checkbox" data-r="auto" ${h.auto ? "checked" : ""} style="width:auto"> Get rates from the internet once a day</label>
+      <p class="muted tiny">Rates come from open.er-api.com (free, no account). Only the currency code is sent.</p>`);
+    body.onclick = async (e) => {
+      const b = e.target.closest("[data-r]"); if (!b || b.tagName === "INPUT" && b.type !== "checkbox") return;
+      try {
+        if (b.dataset.r === "save") {
+          for (const inp of body.querySelectorAll("input[type=number][data-r]")) {
+            if (inp.value) await api("POST", "/api/fx", { currency: inp.dataset.r, rate: Number(inp.value) });
+          }
+          toastMsg("Rates saved");
+        } else if (b.dataset.r === "fetch") {
+          b.innerHTML = '<span class="spin"></span>Getting rates…';
+          await api("POST", "/api/fx/fetch"); toastMsg("Today's rates saved");
+        } else if (b.dataset.r === "auto") {
+          await api("POST", "/api/profile", { fx_auto: b.checked ? "1" : "" }); return;
+        } else return;
+      } catch (err) { toastMsg(err.message); }
+      await loadDesk(); openRates();
+    };
+  }
 
   // ========================================================== WEEKLY REPORT
   async function openWeekly(week) {

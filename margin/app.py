@@ -467,6 +467,10 @@ class Margin(ModulesMixin):
             except Exception:
                 log.exception("weekly report failed")
             try:
+                self.fx_daily()
+            except Exception:
+                log.exception("daily rates failed")
+            try:
                 self.index_tick()
             except Exception:
                 log.exception("search index failed")
@@ -726,7 +730,7 @@ class Margin(ModulesMixin):
         all_tasks = self.store.list_tasks(include_done_since=now_ts() - 14 * 86400)
         ctx = brain.build_ask_context(question, now, self.store.list_notes(), all_tasks, days)
         try:  # clients, money and hours, with every number worked out in code
-            facts = insights.business_facts(self.store, datetime.now(), target_rate=self._target_rate())
+            facts = insights.business_facts(self.store, datetime.now(), target_rate=self._target_rate(), home=self._home())
             biz = insights.business_context(question, facts)
             # the model reads ~8k tokens: keep the facts whole and trim the oldest activity instead
             ctx = biz + "\n\n" + ctx[:max(8000, 22000 - len(biz))]

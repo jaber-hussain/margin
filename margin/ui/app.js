@@ -863,11 +863,11 @@
   // ------------------------------------------------------------- settings
   async function loadProfile() {
     const p = await api("GET", "/api/profile");
-    for (const k of ["name", "email", "address", "currency", "payment", "about", "target_rate"]) $("pf-" + k).value = p[k] || "";
+    for (const k of ["name", "email", "address", "currency", "payment", "about", "target_rate", "home_currency"]) $("pf-" + k).value = p[k] || "";
   }
   $("b-profile").addEventListener("click", async () => {
     const body = {};
-    for (const k of ["name", "email", "address", "currency", "payment", "about", "target_rate"]) body[k] = $("pf-" + k).value;
+    for (const k of ["name", "email", "address", "currency", "payment", "about", "target_rate", "home_currency"]) body[k] = $("pf-" + k).value;
     await api("POST", "/api/profile", body); toastMsg("Business details saved");
   });
   function renderSettings() {

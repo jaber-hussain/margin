@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from . import billing, crm
+from . import billing, crm, fx
 from .db import Store, now_ts
 
 WAITING_STAGES = ("messaged", "proposal")  # we wrote last, they haven't answered
@@ -50,7 +50,7 @@ def _totals(d: dict[str, float]) -> str:
     return " + ".join(_money(v, c) for c, v in sorted(d.items())) if d else "nothing"
 
 
-def business_facts(store: Store, now: datetime | None = None, target_rate: float = 0) -> dict:
+def business_facts(store: Store, now: datetime | None = None, target_rate: float = 0, home: str = "") -> dict:
     now = now or datetime.now()
     ts = now_ts()
     clients = crm.list_clients(store)
@@ -87,9 +87,16 @@ def business_facts(store: Store, now: datetime | None = None, target_rate: float
         "overdue": [i for i in unpaid if i["due_at"] and i["due_at"] < ts],
         "coming": coming,
         "coming_total": _by_currency(coming),
+        "home": _home_facts(store, home, ms, me, coming) if home else None,
         "hours_week": round(sum(p["hours_week"] for p in per_client), 2),
         "hours_month": round(sum(p["hours_month"] for p in per_client), 2),
     }
+
+
+def _home_facts(store: Store, home: str, ms: int, me: int, coming: list[dict]) -> dict:
+    received, m1 = fx.payments_in_home(store, home, ms, me)
+    expected, m2 = fx.convert(store, _by_currency(coming), home)
+    return {"currency": home.upper(), "received": received, "expected": expected, "missing": sorted(set(m1) | set(m2))}
 
 
 def topics(question: str, facts: dict) -> tuple[set[str], list[dict]]:
@@ -169,6 +176,11 @@ def business_context(question: str, facts: dict, limit: int = 6000) -> str:
         if facts["fees_month"] and any(facts["fees_month"].values()):
             out.append(f"- fees taken this month: {_totals(facts['fees_month'])}")
         out.append(f"- received last month: {_totals(facts['received_last_month'])}")
+        h = facts.get("home")
+        if h:
+            out.append(f"- in your home currency ({h['currency']}), converted by Margin: received this month "
+                       f"{_money(h['received'], h['currency'])}, still expected {_money(h['expected'], h['currency'])}"
+                       + (f" (no rate yet for {', '.join(h['missing'])}, so those are left out)" if h["missing"] else ""))
         out.append(f"- still coming in (expected, after fees): {_totals(facts['coming_total'])}")
         for e in facts["coming"][:12]:
             out.append(f"  - {_money(e['amount'], e['currency'])} from {e['client']} {_when(e, ts)} ({e['label']})")

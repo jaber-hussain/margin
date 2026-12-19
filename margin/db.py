@@ -237,6 +237,19 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX hour_overrides_span ON hour_overrides(start_ts);
     """,
+    # 6: exchange rates, kept with their date (1 `base` = `rate` `quote`)
+    """
+    CREATE TABLE fx_rates (
+        id INTEGER PRIMARY KEY,
+        day TEXT NOT NULL,
+        base TEXT NOT NULL,
+        quote TEXT NOT NULL,
+        rate REAL NOT NULL,
+        source TEXT NOT NULL DEFAULT 'manual',
+        created_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX fx_rates_key ON fx_rates(day, base, quote);
+    """,
 ]
 
 # Tables the generic CRUD helpers may touch, with the columns callers may set.

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 import logging
 import os
 import re
 import time
 
-from . import billing, brain, crm, toolkit
+from . import billing, brain, crm, fx, toolkit
 from .ai import AIError
 from .config import DATA_DIR
 from .db import now_ts
@@ -28,7 +29,7 @@ class ModulesMixin:
 
     def profile_save(self, body: dict) -> dict:
         p = self.profile()
-        for k in ("name", "email", "address", "currency", "payment", "about", "target_rate"):
+        for k in ("name", "email", "address", "currency", "payment", "about", "target_rate", "home_currency", "fx_auto"):
             if k in body:
                 p[k] = str(body[k])[:4000]
         self.store.set_kv("profile", json.dumps(p))
@@ -275,6 +276,7 @@ class ModulesMixin:
             "hours": sorted(({"client_id": c["id"], "name": c["company"] or c["name"], "secs": hrs.get(c["id"], {}).get("secs", 0),
                               "rate": c["rate"], "currency": c["currency"], "match": c["match"]} for c in won), key=lambda h: -h["secs"]),
             "earnings": crm.earnings(self.store),
+            "home": self._home_totals(summaries, coming),
             "clients_money": sorted(summaries, key=lambda s: -(s["hours_month"] or 0)),
             "coming_in": coming,
             "coming_total": round(sum(e["amount"] for e in coming), 2),
@@ -286,6 +288,73 @@ class ModulesMixin:
                          "is_job": billing.is_job(c)} for c in won],
             "profile": self.profile(),
         }
+
+    # --- home currency -----------------------------------------------------------
+    def _home(self) -> str:
+        return (self.profile().get("home_currency") or "").strip().upper()
+
+    def _currencies_used(self) -> list[str]:
+        rows = self.store.q("""SELECT DISTINCT UPPER(currency) AS c FROM clients WHERE deleted_at IS NULL AND currency<>''
+                               UNION SELECT DISTINCT UPPER(currency) FROM payments WHERE deleted_at IS NULL AND currency<>''""")
+        return sorted({r["c"] for r in rows if r["c"]})
+
+    def _home_totals(self, summaries: list[dict], coming: list[dict]) -> dict | None:
+        home = self._home()
+        if not home:
+            return None
+        ms, me = billing.month_bounds()
+        received, miss1 = fx.payments_in_home(self.store, home, ms, me)
+        by_cur: dict[str, float] = {}
+        for e in coming:
+            by_cur[e["currency"]] = by_cur.get(e["currency"], 0) + e["amount"]
+        expected, miss2 = fx.convert(self.store, by_cur, home)
+        unpaid_rows = self.store.q("SELECT total, currency FROM invoices WHERE deleted_at IS NULL AND status='sent'")
+        unpaid_cur: dict[str, float] = {}
+        for i in unpaid_rows:
+            unpaid_cur[i["currency"] or "USD"] = unpaid_cur.get(i["currency"] or "USD", 0) + i["total"]
+        unpaid, miss3 = fx.convert(self.store, unpaid_cur, home)
+        have = {r["base"]: r for r in fx.latest(self.store, home)}
+        rates = [{"currency": c, **({"rate": have[c]["rate"], "day": have[c]["day"], "source": have[c]["source"]} if c in have else {})}
+                 for c in self._currencies_used() if c != home]
+        return {"currency": home, "received": received, "expected": expected, "unpaid": unpaid,
+                "missing": sorted(set(miss1) | set(miss2) | set(miss3)), "rates": rates,
+                "auto": bool(self.profile().get("fx_auto"))}
+
+    def fx_set(self, body: dict) -> dict:
+        home = self._home()
+        if not home:
+            raise ApiError(400, "Set your home currency in Settings · My business first")
+        try:
+            fx.set_rate(self.store, str(body.get("currency", "")), home, float(body.get("rate") or 0))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        self.changed()
+        return {"ok": True}
+
+    def fx_fetch(self) -> dict:
+        home = self._home()
+        if not home:
+            raise ApiError(400, "Set your home currency in Settings · My business first")
+        try:
+            got = fx.fetch(self.store, home, self._currencies_used())
+        except (OSError, ValueError) as e:
+            raise ApiError(502, f"Couldn't get rates: {e}")
+        self.store.set_kv("fx_fetched_day", datetime.now().date().isoformat())
+        self.changed()
+        return {"rates": got}
+
+    def fx_daily(self) -> None:
+        """Called from the background loop: refresh rates once a day if you turned that on."""
+        if not self._home() or not self.profile().get("fx_auto"):
+            return
+        today = datetime.now().date().isoformat()
+        if self.store.get_kv("fx_fetched_day") == today or not self._currencies_used():
+            return
+        try:
+            fx.fetch(self.store, self._home(), self._currencies_used())
+        except (OSError, ValueError) as e:
+            log.info("daily rates skipped: %s", e)
+        self.store.set_kv("fx_fetched_day", today)  # once a day, even after a failure
 
     def invoice_create(self, body: dict) -> dict:
         start, end = crm.period_bounds(body.get("period", "month"))
