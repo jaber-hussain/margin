@@ -74,6 +74,8 @@ class ModulesMixin:
             "invoices": self.store.q("SELECT * FROM invoices WHERE client_id=? AND deleted_at IS NULL ORDER BY issued_at DESC", (cid,)),
             "stages": [{"key": s, "label": crm.STAGE_LABEL[s]} for s in crm.STAGES],
             "billing": billing.summary(self.store, c, target_rate=self._target_rate()),
+            "rules": self.store.q("SELECT * FROM hour_rules WHERE client_id=? AND deleted_at IS NULL ORDER BY id DESC", (cid,)),
+            "folders": [w for w in crm.recent_workspaces(self.store) if w["client_id"] is None][:6] if c["stage"] == "won" else [],
             "billing_types": [[k, v] for k, v in billing.BILLING_TYPES.items()],
         }
 
@@ -136,6 +138,36 @@ class ModulesMixin:
         p = billing.log_platform_payment(self.store, cid, gross, str(body.get("note", ""))[:200])
         self.changed()
         return p
+
+    # --- whose time was it -------------------------------------------------------
+    def activity_assign(self, body: dict) -> dict:
+        cid = body.get("client_id")
+        cid = int(cid) if cid not in (None, "", "none", 0, "0") else None
+        if cid is not None and not self.store.get("clients", cid):
+            raise ApiError(404, "No such client")
+        try:
+            res = crm.assign_span(self.store, int(body["start"]), int(body["end"]), cid,
+                                  str(body.get("words", ""))[:200], str(body.get("exe", ""))[:80])
+        except (KeyError, ValueError) as e:
+            raise ApiError(400, str(e))
+        self.changed()
+        return res
+
+    def hour_rule_delete(self, rid: int) -> None:
+        self.store.soft_delete("hour_rules", rid)
+        self.changed()
+
+    def client_add_word(self, cid: int, word: str) -> dict:
+        c = self.store.get("clients", cid)
+        word = word.strip().replace(",", " ")
+        if not c or not word:
+            raise ApiError(400, "Nothing to add")
+        have = [w.strip() for w in (c["match"] or "").split(",") if w.strip()]
+        if word.lower() not in (w.lower() for w in have):
+            have.append(word)
+        c = self.store.update("clients", cid, {"match": ", ".join(have)})
+        self.changed()
+        return c
 
     def client_create(self, body: dict) -> dict:
         if not str(body.get("name", "")).strip():

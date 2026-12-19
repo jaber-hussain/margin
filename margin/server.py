@@ -65,6 +65,9 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", "/api/pad", lambda body: app.pad_mode(body.get("mode", "strip")))
 
     add("GET", "/api/activity", lambda body: app.activity_day(body.get("day")))
+    add("POST", "/api/activity/assign", lambda body: app.activity_assign(body))
+    add("DELETE", r"/api/hour-rules/(\d+)", lambda body, rid: app.hour_rule_delete(int(rid)))
+    add("POST", r"/api/clients/(\d+)/match", lambda body, cid: app.client_add_word(int(cid), str(body.get("word", ""))))
     add("GET", "/api/activity/explain", lambda body: app.explain_get(body.get("day")))
     add("POST", "/api/activity/explain", lambda body: app.explain_run(body.get("day")))
 

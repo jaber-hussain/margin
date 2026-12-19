@@ -262,6 +262,10 @@ class Margin(ModulesMixin):
                     self.store.extend_activity(cur["id"], int(cur["last"]))
         rows = self.store.activity_between(start, end)
         out = activity.summarize(rows, start, end, now_ts())
+        try:
+            crm.label_blocks(self.store, out["blocks"], start, end)
+        except Exception as e:  # the timeline must show even if a rule is broken
+            log.warning("block labels skipped: %s", e)
         out["day"] = d.isoformat()
         out["is_today"] = d == datetime.now().date()
         return out

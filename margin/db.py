@@ -215,6 +215,28 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX milestones_client ON milestones(client_id);
     """,
+    # 5: corrections to whose time a stretch was, and the rules learned from them
+    """
+    CREATE TABLE hour_rules (
+        id INTEGER PRIMARY KEY,
+        client_id INTEGER,            -- NULL: not client work
+        exe TEXT NOT NULL DEFAULT '', -- '' = any app
+        words TEXT NOT NULL,          -- all of these (comma separated) must be in the window title
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+    );
+    CREATE TABLE hour_overrides (
+        id INTEGER PRIMARY KEY,
+        client_id INTEGER,            -- NULL: not client work
+        start_ts INTEGER NOT NULL,
+        end_ts INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+    );
+    CREATE INDEX hour_overrides_span ON hour_overrides(start_ts);
+    """,
 ]
 
 # Tables the generic CRUD helpers may touch, with the columns callers may set.
@@ -222,6 +244,8 @@ EDITABLE: dict[str, tuple[str, ...]] = {
     "clients": ("name", "company", "contact", "source", "source_ref", "stage", "value", "currency", "rate", "match", "notes",
                 "billing", "monthly_amount", "billing_day", "included_hours", "weekly_limit", "fee_pct"),
     "milestones": ("client_id", "title", "amount", "due_at", "status", "submitted_at", "paid_at", "invoice_id"),
+    "hour_rules": ("client_id", "exe", "words"),
+    "hour_overrides": ("client_id", "start_ts", "end_ts"),
     "invoices": ("client_id", "number", "issued_at", "due_at", "status", "currency", "lines", "total", "notes", "paid_at"),
     "payments": ("client_id", "invoice_id", "ts", "amount", "currency", "note", "fee", "milestone_id"),
     "prompts": ("name", "tags"),

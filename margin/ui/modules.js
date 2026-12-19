@@ -196,7 +196,7 @@
       ${ai ? `<div class="row gap" style="margin-top:8px"><button class="small primary" data-x="proposal">${ic("sparkles")}Draft proposal</button><button class="small" data-x="followup">${ic("sparkles")}Draft follow-up</button>
         <input id="cl-extra" placeholder="Extra instructions (optional)" style="flex:1;min-width:120px;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:7px;padding:3px 8px;font:inherit;font-size:12px"></div>` : ""}
       <div id="cl-ai"></div>
-      ${c.stage === "won" ? billingPanel(c, d.billing) : ""}
+      ${c.stage === "won" ? billingPanel(c, d.billing, d) : ""}
       ${d.invoices.length ? `<div class="group"><h4>Invoices</h4>${d.invoices.map((i) => `<div class="card" data-x="inv" data-id="${i.id}"><div class="t"><span>${esc(i.number)}</span><span class="stage-chip">${esc(i.status)}</span></div><div class="m">${money(i.total, i.currency)} · due ${day(i.due_at)}</div></div>`).join("")}</div>` : ""}
       ${d.tasks.length ? `<div class="group"><h4>Tasks</h4>${d.tasks.map((t) => `<div class="ev">${t.done_at ? "Done · " : ""}${esc(t.title)} ${t.due_at ? `<span class="k">${esc(M.whenLabel(t.due_at))}</span>` : ""}</div>`).join("")}</div>` : ""}
       ${c.notes ? `<div class="group"><h4>Need / job post</h4><div class="out" style="max-height:160px">${esc(c.notes)}</div></div>` : ""}
@@ -210,6 +210,8 @@
       if (x === "inv") return M.openInvoice(Number(b.dataset.id));
       const again = () => { loadClients(); M.refresh(true); return openClient(id); };
       try {
+        if (x === "rule-del") { await api("DELETE", `/api/hour-rules/${b.dataset.id}`); toastMsg("Rule forgotten"); return again(); }
+        if (x === "add-word") { await api("POST", `/api/clients/${id}/match`, { word: b.dataset.w }); toastMsg(`Counting “${b.dataset.w}” for ${c.company || c.name}`); return again(); }
         if (x === "salary") { await api("POST", `/api/clients/${id}/salary`, {}); toastMsg("Salary logged · added to earnings"); return again(); }
         if (x === "retainer") { const inv = await api("POST", `/api/clients/${id}/retainer-invoice`); return M.openInvoice(inv.id); }
         if (x === "hours-invoice") { const inv = await api("POST", "/api/invoices", { client_id: id, period: "month" }); return M.openInvoice(inv.id); }
@@ -250,7 +252,7 @@
   }
   const MS_NEXT = { planned: "funded", funded: "submitted", submitted: "paid" };
   const MS_LABEL = { planned: "Planned", funded: "Funded", submitted: "Submitted", invoiced: "Invoiced", paid: "Paid" };
-  function billingPanel(c, b) {
+  function billingPanel(c, b, extra = {}) {
     const cur = b.currency;
     const rate = b.effective_rate != null
       ? `<span class="${b.below_target ? "warn" : ""}">${money(b.effective_rate, cur)}/h effective${b.below_target ? " · below your target" : ""}</span>` : "";
@@ -280,6 +282,8 @@
       <div class="bill"><div class="t">${esc(b.headline)}</div><div class="m">${esc(b.detail)}</div>
       <div class="m">${rate}${b.paid_total ? `<span>${money(b.paid_total, cur)} received in total</span>` : ""}</div>${exp}</div>
       ${c.match ? `<div class="muted tiny">Counting windows with: ${esc(c.match)}</div>` : `<div class="muted tiny warn">Set "words that identify this client's work" (Edit) so Margin counts your hours.</div>`}
+      ${(extra.rules || []).map((r) => `<div class="muted tiny rule">Also: ${r.exe ? esc(r.exe.replace(/\.exe$/, "")) + " windows" : "windows"} with “${esc(r.words)}” <button class="small ghost" data-x="rule-del" data-id="${r.id}" title="Forget this rule">${ic("x", "sm")}</button></div>`).join("")}
+      ${(extra.folders || []).length ? `<div class="muted tiny" style="margin-top:4px">Folders you worked in lately (not counted for anyone): ${extra.folders.map((f) => `<button class="own-chip" data-x="add-word" data-w="${esc(f.name)}" title="${dur(f.secs)} in the last 2 weeks">${ic("plus", "sm")}${esc(f.name)}</button>`).join(" ")}</div>` : ""}
       <div class="row gap" style="margin-top:6px">${actions}</div><div id="cl-pay"></div></div>${ms}`;
   }
 

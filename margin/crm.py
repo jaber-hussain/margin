@@ -160,27 +160,180 @@ def keywords(c: dict) -> list[str]:
     return [k.strip().lower() for k in raw.split(",") if len(k.strip()) >= 3]
 
 
+EDITORS = {"code.exe", "cursor.exe", "windsurf.exe", "code - insiders.exe", "zed.exe", "pycharm64.exe", "idea64.exe",
+           "webstorm64.exe", "sublime_text.exe", "devenv.exe"}
+TERMINALS = {"windowsterminal.exe", "wt.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "mintty.exe", "bash.exe",
+             "conhost.exe", "alacritty.exe", "wezterm-gui.exe", "warp.exe", "tabby.exe", "hyper.exe"}
+_PATH = re.compile(r"(?:[A-Za-z]:\\|/[a-z]/|~/)[^\s:>\]\[\"']*")
+_SEP = re.compile(r"\s+[-—–]\s+")
+
+
+def workspace_of(exe: str, title: str) -> str:
+    """The project or repo folder a code editor or terminal window is in, from its title ('' if none)."""
+    exe = (exe or "").lower()
+    if exe in EDITORS:
+        parts = [p.strip() for p in _SEP.split(title or "") if p.strip()]
+        if len(parts) >= 3:
+            ws = parts[-2]
+        elif len(parts) == 2:
+            ws = parts[0]
+        else:
+            return ""
+        ws = re.sub(r"\s*\[.*?\]\s*$", "", ws.lstrip("● ").strip())  # "margin [WSL: Ubuntu]" -> "margin"
+        ws = re.sub(r"\s*\(Workspace\)$", "", ws)
+        return ws if 2 <= len(ws) <= 60 and "." not in ws[-5:] else ""
+    if exe in TERMINALS:
+        m = _PATH.findall(title or "")
+        if m:
+            name = re.split(r"[\\/]", m[-1].rstrip("\\/"))[-1]
+            return name if len(name) >= 2 and name.lower() not in ("users", "system32", "~") else ""
+    return ""
+
+
+def _words(raw: str) -> list[str]:
+    return [w.strip().lower() for w in (raw or "").split(",") if w.strip()]
+
+
+class Attribution:
+    """Decides whose time an activity row is: a correction for that stretch, then a learned rule, then the
+    client's keywords. client_id None means "not client work"."""
+
+    def __init__(self, store: Store, start: int, end: int, clients: list[dict]):
+        self.clients = {c["id"] for c in clients}
+        self.matchers = [(c["id"], kws) for c in clients if (kws := keywords(c))]
+        self.rules = [(r["client_id"], (r["exe"] or "").lower(), _words(r["words"]))
+                      for r in store.q("SELECT * FROM hour_rules WHERE deleted_at IS NULL ORDER BY id DESC")]
+        self.overrides = store.q("""SELECT * FROM hour_overrides WHERE deleted_at IS NULL AND end_ts>? AND start_ts<?
+                                    ORDER BY id DESC""", (start, end))
+
+    def by_text(self, exe: str, text: str) -> tuple[bool, int | None]:
+        """(decided, client_id) from rules, then keywords."""
+        exe = (exe or "").lower()
+        for cid, rexe, words in self.rules:
+            if words and (not rexe or rexe == exe) and all(w in text for w in words):
+                return True, cid
+        for cid, kws in self.matchers:
+            if any(k in text for k in kws):
+                return True, cid
+        return False, None
+
+    def split(self, r: dict, start: int, end: int) -> list[tuple[int | None, int, int]]:
+        """[(client_id, s, e)] pieces of one row: corrected parts first, the rest by rule or keyword."""
+        s, e = max(r["start_ts"], start), min(r["end_ts"], end)
+        if e <= s:
+            return []
+        pieces, free = [], [(s, e)]
+        for o in self.overrides:  # newest correction wins
+            nxt = []
+            for a, b in free:
+                lo, hi = max(a, o["start_ts"]), min(b, o["end_ts"])
+                if lo < hi:
+                    pieces.append((o["client_id"], lo, hi))
+                    if a < lo:
+                        nxt.append((a, lo))
+                    if hi < b:
+                        nxt.append((hi, b))
+                else:
+                    nxt.append((a, b))
+            free = nxt
+        if free:
+            text = f"{r['app']} {r['title']}".lower()
+            decided, cid = self.by_text(r.get("exe", ""), text)
+            if decided:
+                pieces += [(cid, a, b) for a, b in free]
+        return pieces
+
+
 def hours_by_client(store: Store, start: int, end: int, clients: list[dict] | None = None) -> dict[int, dict]:
-    """{client_id: {"secs": total, "days": {"YYYY-MM-DD": secs}}} for active time whose title matches."""
+    """{client_id: {"secs": total, "days": {"YYYY-MM-DD": secs}}} for active time that belongs to each client."""
     clients = clients if clients is not None else [c for c in store.rows("clients") if c["stage"] == "won"]
-    matchers = [(c["id"], keywords(c)) for c in clients]
-    matchers = [(cid, kws) for cid, kws in matchers if kws]
     out: dict[int, dict] = {}
-    if not matchers:
+    if not clients:
         return out
+    att = Attribution(store, start, end, clients)
     for r in store.activity_between(start, end):
         if r["kind"] != "active":
             continue
-        text = f"{r['app']} {r['title']}".lower()
-        for cid, kws in matchers:
-            if any(k in text for k in kws):
-                secs = max(0, min(r["end_ts"], end) - max(r["start_ts"], start))
-                d = out.setdefault(cid, {"secs": 0, "days": {}})
-                d["secs"] += secs
-                day = datetime.fromtimestamp(r["start_ts"]).date().isoformat()
-                d["days"][day] = d["days"].get(day, 0) + secs
-                break
+        for cid, a, b in att.split(r, start, end):
+            if cid is None or cid not in att.clients:
+                continue
+            d = out.setdefault(cid, {"secs": 0, "days": {}})
+            d["secs"] += b - a
+            day = datetime.fromtimestamp(a).date().isoformat()
+            d["days"][day] = d["days"].get(day, 0) + (b - a)
     return out
+
+
+BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "arc.exe", "vivaldi.exe", "zen.exe"}
+
+
+def suggest_words(exe: str, title: str) -> str:
+    """Words to remember a window by: the project folder for editors and terminals, the site name (the last
+    part of a browser title) for browsers, otherwise the first part of the title."""
+    if not title:
+        return ""
+    ws = workspace_of(exe, title + " - x")
+    if ws:
+        return ws
+    parts = [p.strip() for p in _SEP.split(title) if p.strip()]
+    pick = parts[-1] if (exe or "").lower() in BROWSERS and len(parts) > 1 else parts[0]
+    return pick[:40]
+
+
+def label_blocks(store: Store, blocks: list[dict], start: int, end: int) -> None:
+    """Mark each active timeline block with the client most of its time counts for (or none),
+    plus a suggested rule (folder or main title words) for correcting it."""
+    won = [c for c in store.rows("clients") if c["stage"] == "won"]
+    names = {c["id"]: c["company"] or c["name"] for c in won}
+    att = Attribution(store, start, end, won)
+    pieces = []
+    for r in store.activity_between(start, end):
+        if r["kind"] == "active":
+            pieces += att.split(r, start, end)
+    for b in blocks:
+        if b["kind"] != "active":
+            continue
+        tally: dict = {}
+        for cid, a, z in pieces:
+            lo, hi = max(a, b["start"]), min(z, b["end"])
+            if lo < hi:
+                tally[cid] = tally.get(cid, 0) + (hi - lo)
+        best = max(tally.items(), key=lambda kv: kv[1]) if tally else (None, 0)
+        b["client_id"] = best[0] if best[1] * 2 >= b["secs"] else None
+        b["client"] = names.get(b["client_id"], "") if b["client_id"] else ""
+        b["suggest"] = suggest_words(b.get("exe", ""), b["titles"][0] if b["titles"] else "")
+
+
+def assign_span(store: Store, start: int, end: int, client_id: int | None, words: str = "", exe: str = "") -> dict:
+    """'This stretch was <client>' (or not client work). With words, also learn a rule for next time."""
+    if end <= start:
+        raise ValueError("That stretch has no length")
+    o = store.insert("hour_overrides", {"client_id": client_id, "start_ts": int(start), "end_ts": int(end)})
+    rule = None
+    words = ", ".join(_words(words))
+    if words:
+        rule = store.insert("hour_rules", {"client_id": client_id, "exe": (exe or "").lower(), "words": words})
+    return {"override": o, "rule": rule}
+
+
+def recent_workspaces(store: Store, days: int = 14) -> list[dict]:
+    """Project folders seen in editor and terminal titles lately, with time and the client they count for."""
+    end = now_ts()
+    start = end - days * 86400
+    won = [c for c in store.rows("clients") if c["stage"] == "won"]
+    att = Attribution(store, start, end, won)
+    seen: dict[str, dict] = {}
+    for r in store.activity_between(start, end):
+        if r["kind"] != "active":
+            continue
+        ws = workspace_of(r["exe"], r["title"])
+        if not ws:
+            continue
+        w = seen.setdefault(ws.lower(), {"name": ws, "secs": 0, "client_id": None})
+        w["secs"] += max(0, min(r["end_ts"], end) - max(r["start_ts"], start))
+        if w["client_id"] is None:
+            w["client_id"] = att.by_text(r["exe"], f"{r['app']} {r['title']}".lower())[1]
+    return sorted((w for w in seen.values() if w["secs"] >= 300), key=lambda w: -w["secs"])
 
 
 def period_bounds(period: str, today: date | None = None) -> tuple[int, int]:

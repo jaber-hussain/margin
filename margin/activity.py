@@ -324,7 +324,7 @@ def summarize(rows: list[dict], start: int, end: int, now: int) -> dict:
         if b and b["kind"] == x["kind"] and b["app"] == app:
             b["end"] = max(b["end"], x["e"])
         else:
-            b = {"kind": x["kind"], "app": app, "start": x["s"], "end": x["e"], "titles": {}, "also": {}}
+            b = {"kind": x["kind"], "app": app, "start": x["s"], "end": x["e"], "titles": {}, "also": {}, "exe": x.get("exe", "")}
             blocks.append(b)
         if x["kind"] == "active":
             t = clean_title(x["title"], x["app"])
@@ -356,7 +356,7 @@ def summarize(rows: list[dict], start: int, end: int, now: int) -> dict:
         also = [a for a, _ in sorted(b["also"].items(), key=lambda kv: -kv[1]) if a and a != b["app"]][:3]
         out.append({
             "kind": b["kind"], "app": b["app"], "start": b["start"], "end": b["end"],
-            "secs": b["end"] - b["start"], "titles": titles, "also": also,
+            "secs": b["end"] - b["start"], "titles": titles, "also": also, "exe": b.get("exe", ""),
         })
 
     first = next((x["s"] for x in segs if x["kind"] == "active"), None)

@@ -766,24 +766,51 @@
     }
     html += explainHTML(d);
     const blocks = d.blocks.slice().reverse();
+    dayBlocks = blocks;
     if (blocks.length) {
       html += `<div class="group"><h4>What you did${d.is_today ? " (latest first)" : ""}</h4><div class="tl">${blocks.map((b, i) => {
         const live = d.is_today && i === 0 && b.kind === "active" && now - b.end < 30;
         const name = b.kind === "off" ? "PC off or asleep" : b.kind === "away" ? (b.titles[0] === "Locked" ? "Locked" : "Away") : b.app;
         const titles = b.kind === "active" ? b.titles.filter((t) => t && t !== b.app).map((t) => `<div class="ti" title="${esc(t)}">${esc(t)}</div>`).join("") : "";
         const also = b.also.length ? `<div class="also">+ quick looks at ${esc(b.also.join(", "))}</div>` : "";
+        const owner = b.kind === "active" ? `<div class="owner"><button class="own-chip ${b.client ? "on" : ""}" data-day="whose" data-i="${i}"
+          title="Whose time was this?">${b.client ? ic("briefcase", "sm") + esc(b.client) : "Whose time?"}</button></div><div class="whose" id="whose-${i}"></div>` : "";
         return `<div class="blk ${b.kind} ${live ? "now" : ""}">
           <div class="h"><span class="a">${esc(name)}</span><span class="r">${clock(new Date(b.start * 1000))} – ${live ? "now" : clock(new Date(b.end * 1000))} · ${dur(b.secs)}</span></div>
-          ${titles}${also}</div>`;
+          ${titles}${also}${owner}</div>`;
       }).join("")}</div></div>`;
     } else {
       html += `<div class="empty"><b>${dayOffset === 0 ? "Nothing recorded yet today." : "Nothing recorded this day."}</b>${dayOffset === 0 ? "Keep working. Your day fills in here as you go." : ""}</div>`;
     }
     setHTML($("v-day"), html);
   }
+  let dayBlocks = [];
+  async function showWhose(i) {
+    const blk = dayBlocks[i], box = $("whose-" + i);
+    if (box.innerHTML) { box.innerHTML = ""; return; }
+    const list = (await api("GET", "/api/clients")).clients.filter((c) => c.stage === "won");
+    box.innerHTML = `<div class="form whose-f">
+      <select data-w="client">${list.map((c) => `<option value="${c.id}" ${c.id === blk.client_id ? "selected" : ""}>${esc(c.company || c.name)}${c.is_job ? " (job)" : ""}</option>`).join("")}
+        <option value="none">Not client work</option>${blk.client_id ? "" : '<option value="" selected disabled>Whose time was it?</option>'}</select>
+      <label class="row" style="margin:0;gap:6px"><input type="checkbox" data-w="learn" checked style="width:auto">Next time too, for ${esc(blk.app)} windows with</label>
+      <input data-w="words" value="${esc(blk.suggest || "")}" placeholder="words in the window title, comma separated">
+      <div class="row gap"><button class="small primary" data-day="whose-save" data-i="${i}">Save</button><span class="muted tiny">Changes this stretch now; the rule counts the same windows on later days.</span></div></div>`;
+  }
   $("v-day").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-day]"); if (!b) return;
     const act = b.dataset.day;
+    if (act === "whose") return showWhose(Number(b.dataset.i));
+    if (act === "whose-save") {
+      const i = Number(b.dataset.i), blk = dayBlocks[i], box = $("whose-" + i);
+      const learn = box.querySelector('[data-w="learn"]').checked;
+      if (!box.querySelector('[data-w="client"]').value) return toastMsg("Pick a client or job first");
+      try {
+        await api("POST", "/api/activity/assign", { start: blk.start, end: blk.end, client_id: box.querySelector('[data-w="client"]').value,
+          words: learn ? box.querySelector('[data-w="words"]').value : "", exe: blk.exe });
+        toastMsg(learn ? "Saved · Margin will count these windows the same way" : "Saved for this stretch");
+      } catch (err) { return toastMsg(err.message); }
+      return loadDay();
+    }
     if (act === "prev") { dayOffset -= 1; explained = null; return loadDay(); }
     if (act === "next") { dayOffset = Math.min(0, dayOffset + 1); explained = null; return loadDay(); }
     if (act === "copy-standup") {

@@ -619,3 +619,12 @@ button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1p
 .brief.weekly p { margin: 0 0 10px; color: var(--text-2); line-height: 1.5; }
 .wk-line { padding: 3px 0; font-variant-numeric: tabular-nums; }
 .wk-sub { padding: 1px 0 1px 14px; color: var(--text-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* whose time was it */
+.blk .owner { margin-top: 4px; }
+.own-chip { font: inherit; font-size: 10.5px; line-height: 18px; padding: 0 7px; border-radius: 6px; border: 1px dashed var(--line); background: transparent; color: var(--text-3); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.own-chip.on { border-style: solid; color: var(--text-2); background: var(--surface-2); }
+.own-chip:hover { color: var(--text); border-color: var(--accent-line); }
+.whose-f { margin-top: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.whose-f select, .whose-f input:not([type=checkbox]) { width: 100%; }
+.rule { display: flex; align-items: center; gap: 4px; }
+.rule .small { padding: 0 4px; }
