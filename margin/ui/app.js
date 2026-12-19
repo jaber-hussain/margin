@@ -95,6 +95,7 @@
     renderAlerts();
     renderAISetup();
     renderBrief();
+    renderWeekly();
     const ae = document.activeElement;
     const editing = ae && ae.closest && ae.closest(".scroll") && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable);
     if (!editing || force === true) renderViews();
@@ -203,6 +204,20 @@
     }
     setHTML($("brief"), html);
   }
+  // A new weekly report (Monday): a card until you've seen it.
+  function renderWeekly() {
+    const w = S.weekly;
+    setHTML($("weekly"), w ? `<div class="brief weekly"><div class="h">${ic("wallet")}<span>Your week, ${esc(w.label)}</span></div>
+      ${w.summary ? `<p>${esc(w.summary)}</p>` : `<ul>${w.first.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`}
+      <div class="row gap"><button class="small primary" data-weekly="open">Open report</button><button class="small ghost" data-weekly="seen">Got it</button></div></div>` : "");
+  }
+  $("weekly").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-weekly]"); if (!b || !S.weekly) return;
+    const wk = S.weekly.week;
+    if (b.dataset.weekly === "open") M.openWeekly(wk);
+    await api("POST", `/api/weekly/${wk}/seen`); refresh(true);
+  });
+
   $("brief").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-brief]"); if (!b || briefBusy) return;
     if (b.dataset.brief === "dismiss") { await api("POST", "/api/brief/dismiss"); return refresh(true); }

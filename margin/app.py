@@ -216,6 +216,7 @@ class Margin(ModulesMixin):
             "ai": {**self.ai_status, "enabled": self.cfg.ai_enabled, "busy": sorted(self._ai_jobs)},
             "ai_setup": self.ai_setup.status(),
             "brief": self._brief_today(),
+            "weekly": self._weekly_latest_unseen(),
             "followups": [{"id": c["id"], "name": c["name"], "company": c["company"], "stage": c["stage_label"],
                            "last_contact": c["last_contact"]} for c in crm.followups(self.store)],
             "lead_suggestions": len(self.lead_suggestions_cached()),
@@ -444,6 +445,10 @@ class Margin(ModulesMixin):
             except Exception:
                 log.exception("morning brief failed")
             try:
+                self._maybe_weekly_report()
+            except Exception:
+                log.exception("weekly report failed")
+            try:
                 self.index_tick()
             except Exception:
                 log.exception("search index failed")
@@ -573,6 +578,88 @@ class Margin(ModulesMixin):
         self.brief_run()
         toast("☀ Your morning brief is ready", "Open the pad to see today's plan.", on_click=self.pad.open)
         self.pad.push_js("window.margin && margin.refresh(true)")
+
+    # -- weekly report ------------------------------------------------------------
+    def _weekly_get(self, week: str) -> dict | None:
+        raw = self.store.get_kv("weekly:" + week)
+        return json.loads(raw) if raw else None
+
+    def weekly_make(self, week: str | None = None, with_ai: bool = True) -> dict:
+        """Make (or remake) the report for the week starting on Monday `week`; default: last week."""
+        today = datetime.now().date()
+        monday = (datetime.strptime(week, "%Y-%m-%d").date() if week
+                  else insights.week_start(today) - timedelta(days=7))
+        monday = insights.week_start(monday)
+        if monday >= insights.week_start(today):
+            raise ApiError(400, "That week isn't over yet")
+        rep = insights.week_report(self.store, monday, target_rate=self._target_rate())
+        rep.update(summary="", at=now_ts(), seen=False)
+        if with_ai and self._ai_ready(background=True):
+            self._ai_jobs.add("weekly")
+            try:
+                rep["summary"] = brain.weekly_summary(self.ai, insights.report_text(rep))
+            except AIError as e:
+                log.info("weekly summary skipped: %s", e)
+            finally:
+                self._ai_jobs.discard("weekly")
+        self.store.set_kv("weekly:" + rep["week"], json.dumps(rep))
+        return rep
+
+    def weekly_list(self) -> list[dict]:
+        rows = self.store.q("SELECT key, value FROM kv WHERE key LIKE 'weekly:%' ORDER BY key DESC")
+        out = []
+        for r in rows:
+            try:
+                rep = json.loads(r["value"])
+            except ValueError:
+                continue
+            out.append({"week": rep["week"], "label": rep["label"], "seen": rep.get("seen", False)})
+        return out
+
+    def weekly_get(self, week: str) -> dict:
+        rep = self._weekly_get(week)
+        if not rep:
+            raise ApiError(404, "No report for that week")
+        rep["text"] = insights.report_text(rep)
+        return rep
+
+    def weekly_seen(self, week: str) -> None:
+        rep = self._weekly_get(week)
+        if rep:
+            rep["seen"] = True
+            self.store.set_kv("weekly:" + week, json.dumps(rep))
+
+    def _weekly_latest_unseen(self) -> dict | None:
+        last = (insights.week_start(datetime.now().date()) - timedelta(days=7)).isoformat()
+        rep = self._weekly_get(last)
+        if rep and not rep.get("seen"):
+            return {"week": rep["week"], "label": rep["label"], "summary": rep.get("summary", ""),
+                    "first": [s["items"][0] for s in rep["sections"][:2] if s["items"]]}
+        return None
+
+    def _maybe_weekly_report(self) -> None:
+        """Once a week, as soon as you're at the PC from Monday 06:00 (or on the first start after that)."""
+        now = datetime.now()
+        last = (insights.week_start(now.date()) - timedelta(days=7)).isoformat()
+        if now.weekday() == 0 and now.hour < 6 or self._weekly_get(last):
+            return
+        if self.cfg.ai_enabled and not self._ai_ready(background=True) and now.hour < 12 and now.weekday() == 0:
+            return  # give the model the morning to come up, then make it with figures only
+        cur = self.tracker.cur if self.tracker else None
+        if not (cur and cur["key"][0] == "active" and time.time() - cur["last"] < 60):
+            return  # wait until you're actually at the PC
+        rep = self.weekly_make(last)
+        if not rep["has_data"]:
+            return
+        toast("📊 Your weekly report is ready", rep["label"], on_click=self.pad.open)
+        self.pad.push_js("window.margin && margin.refresh(true)")
+        if self.cfg.phone_enabled and self.cfg.ntfy_topic:
+            try:
+                first = (rep["summary"] or " · ".join(s["items"][0] for s in rep["sections"][:2])).split(". ")[0]
+                self._phone().publish("weekly-" + rep["week"], "Weekly report: " + rep["label"], first[:300],
+                                      priority=3, tags=["bar_chart"])
+            except Exception as e:
+                log.info("weekly phone push skipped: %s", e)
 
     # -- ask ---------------------------------------------------------------------
     def ask(self, question: str) -> dict:

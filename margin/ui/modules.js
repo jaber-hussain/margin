@@ -314,7 +314,7 @@
       <div class="stat"><div class="v">${money(e.outstanding, cur)}</div><div class="k">${e.outstanding_count} unpaid${e.overdue ? ` · <span style="color:var(--red)">${e.overdue} overdue</span>` : ""}</div></div>
     </div>
     <div class="bars">${e.months.map((m) => `<div><i style="height:${(m.total / max) * 100}%"></i>${esc(m.month)}</div>`).join("")}</div>
-    <div class="mod-bar" style="margin-top:12px"><div class="seg">${[["week", "This week"], ["month", "This month"], ["last_month", "Last month"]].map(([k, l]) => `<button data-m="period" data-p="${k}" class="${D.period === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
+    <div class="mod-bar" style="margin-top:12px"><button class="small ghost" data-m="weekly">${ic("history")}Weekly reports</button><div class="seg">${[["week", "This week"], ["month", "This month"], ["last_month", "Last month"]].map(([k, l]) => `<button data-m="period" data-p="${k}" class="${D.period === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
     <div class="group"><h4>Hours tracked this ${D.period === "week" ? "week" : "month"}</h4>`;
     if (d.coming_in.length) {
       html = html.replace('<div class="mod-bar" style="margin-top:12px">', `<div class="group"><h4>Coming in · ${money(d.coming_total, cur)}</h4>${d.coming_in.map((x) => `
@@ -371,6 +371,7 @@
       catch (err) { return toastMsg(err.message); }
     }
     if (a === "inv") return openInvoice(Number(b.dataset.id));
+    if (a === "weekly") return openWeekly();
     if (a === "pay-del") {
       const pid = b.dataset.id;
       await api("DELETE", `/api/t/payments/${pid}`); loadDesk();
@@ -430,6 +431,42 @@
     };
   }
   M.openInvoice = openInvoice;
+
+  // ========================================================== WEEKLY REPORT
+  async function openWeekly(week) {
+    const list = await api("GET", "/api/weekly");
+    week = week || (list[0] && list[0].week);
+    if (!week) {
+      const body = openSheet("Weekly reports", `<div class="empty"><b>No reports yet.</b>Margin makes one every Monday morning for the week before.</div>
+        <div class="row gap"><button class="small primary" data-w="make">Make last week's report now</button></div>`);
+      body.onclick = async (e) => {
+        const b = e.target.closest("[data-w]"); if (!b) return;
+        b.innerHTML = '<span class="spin"></span>Working it out…';
+        try { const r = await api("POST", "/api/weekly/run", {}); return openWeekly(r.week); } catch (err) { toastMsg(err.message); openWeekly(); }
+      };
+      return;
+    }
+    const r = await api("GET", `/api/weekly/${week}`);
+    const sec = r.sections.map((s) => `<div class="group"><h4>${esc(s.title)}</h4>${s.items.map((i) => i.startsWith("  ")
+      ? `<div class="wk-sub">${esc(i.trim())}</div>` : `<div class="wk-line">${esc(i)}</div>`).join("") || '<div class="muted tiny">Nothing.</div>'}</div>`).join("");
+    const others = list.filter((x) => x.week !== week);
+    const body = openSheet(`Week ${r.label}`, `
+      ${r.summary ? `<div class="brief weekly"><p>${esc(r.summary)}</p></div>` : ""}
+      ${sec}
+      <div class="row gap"><button class="small" data-w="copy">Copy as text</button><button class="small ghost" data-w="remake">Make again</button></div>
+      ${others.length ? `<div class="group" style="margin-top:12px"><h4>Earlier weeks</h4>${others.map((x) => `<div class="card" data-w="week" data-k="${x.week}"><div class="t"><span>${esc(x.label)}</span></div></div>`).join("")}</div>` : ""}`);
+    body.onclick = async (e) => {
+      const b = e.target.closest("[data-w]"); if (!b) return;
+      if (b.dataset.w === "copy") return copy(r.text, "Report copied");
+      if (b.dataset.w === "week") return openWeekly(b.dataset.k);
+      if (b.dataset.w === "remake") {
+        b.innerHTML = '<span class="spin"></span>Working it out…';
+        try { await api("POST", "/api/weekly/run", { week }); } catch (err) { toastMsg(err.message); }
+        return openWeekly(week);
+      }
+    };
+  }
+  M.openWeekly = openWeekly;
   M.tabs.money = { show: loadDesk, refresh: () => { if ($("modal").classList.contains("hidden")) loadDesk(); } };
 
   // ================================================================== TOOLS

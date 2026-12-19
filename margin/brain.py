@@ -280,6 +280,19 @@ def ask(ai, question: str, context: str) -> str:
                    max_tokens=600, timeout=240).strip()
 
 
+WEEKLY_SYSTEM = """You write the opening of a weekly report for a freelance AI engineer, from figures Margin worked out.
+Write 3 to 5 plain sentences: what went well, where the time went, and what needs attention next week
+(for example a client below the target rate, an overdue invoice, or a lead waiting for a follow-up).
+Copy every number exactly as written in the report; never add, compare or calculate figures yourself.
+The report is about the week that just ended: call it "last week", never "this week".
+Don't claim one thing caused another. No greeting, no headings, no lists, no markdown. Speak to the user as "you"."""
+
+
+def weekly_summary(ai, report_text: str) -> str:
+    text = ai.chat(WEEKLY_SYSTEM, report_text[:9000], temperature=0.3, max_tokens=350, timeout=240).strip()
+    return re.sub(r"[*#]+", "", text).strip()
+
+
 def cache_key(*parts: str) -> str:
     return hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:16]
 

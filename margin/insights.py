@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from . import billing, crm
 from .db import Store, now_ts
@@ -37,6 +37,13 @@ def _by_currency(rows: list[dict], key: str = "amount") -> dict[str, float]:
     for r in rows:
         out[r.get("currency") or "USD"] += float(r.get(key) or 0)
     return {k: round(v, 2) for k, v in out.items()}
+
+
+def _when(e: dict, ts: int, fmt: str = "%d %b") -> str:
+    if not e.get("when"):
+        return "no date yet"
+    d = datetime.fromtimestamp(e["when"]).strftime(fmt)
+    return f"was due {d}" if e["when"] < ts - 86400 else f"around {d}"
 
 
 def _totals(d: dict[str, float]) -> str:
@@ -164,8 +171,7 @@ def business_context(question: str, facts: dict, limit: int = 6000) -> str:
         out.append(f"- received last month: {_totals(facts['received_last_month'])}")
         out.append(f"- still coming in (expected, after fees): {_totals(facts['coming_total'])}")
         for e in facts["coming"][:12]:
-            when = datetime.fromtimestamp(e["when"]).strftime("%d %b") if e["when"] else "no date"
-            out.append(f"  - {_money(e['amount'], e['currency'])} from {e['client']} around {when} ({e['label']})")
+            out.append(f"  - {_money(e['amount'], e['currency'])} from {e['client']} {_when(e, ts)} ({e['label']})")
         out.append(f"- unpaid invoices: {len(facts['unpaid'])}, overdue: {len(facts['overdue'])}")
         for i in facts["unpaid"][:12]:
             late = " OVERDUE" if i in facts["overdue"] else ""
@@ -188,3 +194,110 @@ def business_context(question: str, facts: dict, limit: int = 6000) -> str:
 
     text = "\n".join(out)
     return text[:limit]
+
+
+# ================================================================ weekly report
+def week_start(d: date) -> date:
+    """Monday of the week that contains date d."""
+    return d - timedelta(days=d.weekday())
+
+
+def _ts_of(d) -> int:
+    return int(datetime.combine(d, datetime.min.time()).astimezone().timestamp())
+
+
+def _active_secs(store: Store, start: int, end: int) -> int:
+    row = store.one("""SELECT COALESCE(SUM(MIN(end_ts, ?) - MAX(start_ts, ?)), 0) AS s FROM activity
+                       WHERE kind='active' AND end_ts > ? AND start_ts < ?""", (end, start, start, end))
+    return int(row["s"] or 0)
+
+
+def _h(secs: float) -> str:
+    return f"{secs / 3600:.1f}h"
+
+
+def week_report(store: Store, monday, target_rate: float = 0, now: datetime | None = None) -> dict:
+    """Last week's figures (Monday to Sunday), all worked out here. Sections of plain lines, plus the totals."""
+    now = now or datetime.now()
+    ws, we = _ts_of(monday), _ts_of(monday + timedelta(days=7))
+    ps = _ts_of(monday - timedelta(days=7))
+    won = [c for c in store.rows("clients") if c["stage"] == "won"]
+    hours = crm.hours_by_client(store, ws, we, won)
+    prev = crm.hours_by_client(store, ps, ws, won)
+    active = _active_secs(store, ws, we)
+    active_prev = _active_secs(store, ps, ws)
+    end_of_week = datetime.fromtimestamp(we - 1)
+    end_of_prev = datetime.fromtimestamp(ws - 1)
+
+    sections = []
+    work = [f"At the PC: {_h(active)} active" + (f" (week before: {_h(active_prev)})" if active_prev else "")]
+    rows = []
+    for c in won:
+        h, hp = hours.get(c["id"], {}).get("secs", 0), prev.get(c["id"], {}).get("secs", 0)
+        if not h and not hp:
+            continue
+        s_now = billing.summary(store, c, now=end_of_week, target_rate=target_rate)
+        s_prev = billing.summary(store, c, now=end_of_prev, target_rate=target_rate)
+        cur = c["currency"] or "USD"
+        line = f"{c['company'] or c['name']}: {_h(h)} (week before {_h(hp)})"
+        if s_now["effective_rate"] is not None:
+            line += f", effective {_money(s_now['effective_rate'], cur)}/h"
+            if s_prev["effective_rate"] is not None and s_prev["effective_rate"] != s_now["effective_rate"]:
+                line += f" (was {_money(s_prev['effective_rate'], cur)}/h)"
+            if s_now["below_target"]:
+                line += f", below your {_money(target_rate, cur)}/h target"
+        rows.append((h, line))
+    work += [line for _, line in sorted(rows, key=lambda r: -r[0])] or ["No hours matched to a client or job"]
+    client_secs = sum(v.get("secs", 0) for v in hours.values())
+    work.insert(1, f"Matched to clients and jobs: {_h(client_secs)}")
+    sections.append({"title": "Work", "items": work})
+
+    pays = store.q("""SELECT p.amount, p.fee, p.currency, p.note, c.name, c.company FROM payments p
+                      LEFT JOIN clients c ON c.id=p.client_id WHERE p.deleted_at IS NULL AND p.ts>=? AND p.ts<? ORDER BY p.ts""",
+                   (ws, we))
+    received = _by_currency(pays)
+    fees = _by_currency(pays, "fee")
+    money = [f"Received: {_totals(received)}" + (f" (after {_totals(fees)} in fees)" if any(fees.values()) else "")]
+    money += [f"  {_money(p['amount'], p['currency'] or 'USD')} from {p['company'] or p['name'] or 'unknown'} ({p['note']})" for p in pays[:10]]
+    facts = business_facts(store, now=now, target_rate=target_rate)
+    horizon = now_ts() + 7 * 86400
+    soon = [e for e in facts["coming"] if e["when"] and e["when"] < horizon]
+    money.append(f"Expected in the next 7 days (or already due): {_totals(_by_currency(soon))}")
+    money += [f"  {_money(e['amount'], e['currency'])} from {e['client']} {_when(e, facts['ts'], '%a %d %b')} ({e['label']})"
+              for e in soon[:10]]
+    money.append(f"Unpaid invoices: {len(facts['unpaid'])}" + (f", {len(facts['overdue'])} overdue" if facts["overdue"] else ""))
+    money += [f"  {i['number']} {i['company'] or i['name']} {_money(i['total'], i['currency'])} due "
+              f"{datetime.fromtimestamp(i['due_at']):%d %b}" + (" (overdue)" if i in facts["overdue"] else "")
+              for i in facts["unpaid"][:10]]
+    sections.append({"title": "Money", "items": money})
+
+    done = store.q("SELECT title FROM tasks WHERE deleted_at IS NULL AND done_at>=? AND done_at<? ORDER BY done_at", (ws, we))
+    sections.append({"title": f"Tasks done: {len(done)}", "items": [t["title"] for t in done[:12]]
+                     + ([f"and {len(done) - 12} more"] if len(done) > 12 else [])})
+
+    new = store.q("SELECT name, company, source FROM clients WHERE deleted_at IS NULL AND created_at>=? AND created_at<?", (ws, we))
+    moved = store.q("""SELECT c.name, c.company, e.text FROM client_events e JOIN clients c ON c.id=e.client_id
+                       WHERE e.kind='stage' AND e.ts>=? AND e.ts<? AND c.deleted_at IS NULL ORDER BY e.ts""", (ws, we))
+    leads = [f"New leads: {len(new)}"] + [f"  {n['name']}" + (f" ({n['company']})" if n["company"] else "") + f", {n['source']}" for n in new[:10]]
+    leads.append(f"Moved forward: {len(moved)}")
+    leads += [f"  {m['company'] or m['name']}: {m['text']}" for m in moved[:10]]
+    fu = facts["needs_followup"]
+    leads.append(f"Waiting for your follow-up now: {len(fu)}")
+    leads += [f"  {c['name']}" + (f" ({c['company']})" if c.get("company") else "") + f", {c['stage_label']}, "
+              f"last contact {_days_ago(c['last_contact'], facts['ts'])}" for c in fu[:10]]
+    sections.append({"title": "Clients and leads", "items": leads})
+
+    sunday = monday + timedelta(days=6)
+    label = (f"{monday:%d} – {sunday:%d %b %Y}" if monday.month == sunday.month else f"{monday:%d %b} – {sunday:%d %b %Y}")
+    return {"week": monday.isoformat(), "label": label, "sections": sections,
+            "has_data": bool(active or pays or done or new or moved)}
+
+
+def report_text(rep: dict) -> str:
+    """The report as plain text (for copying, and for the model to read)."""
+    out = [f"Weekly report, {rep['label']}"]
+    if rep.get("summary"):
+        out += ["", rep["summary"]]
+    for s in rep["sections"]:
+        out += ["", s["title"].upper()] + [f"- {i}" if not i.startswith("  ") else f"    {i.strip()}" for i in s["items"]]
+    return "\n".join(out)
