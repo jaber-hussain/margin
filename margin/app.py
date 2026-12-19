@@ -18,7 +18,8 @@ from logging.handlers import RotatingFileHandler
 
 from . import __version__
 from . import activity, billing, brain, calendar_sync, crm, focus, gitlog, insights, meetings, recorder
-from .voice import Voice, VoiceError, LANGUAGES as VOICE_LANGUAGES, vocabulary
+from .voice import URDU_OUTPUT, Voice, VoiceError, LANGUAGES as VOICE_LANGUAGES, is_urdu, vocabulary
+from . import roman
 from .modules_api import ModulesMixin
 from .search import Index
 from .ai import AIError, LocalAI
@@ -429,8 +430,42 @@ class Margin(ModulesMixin):
         m = self._meeting
         return {**st, "listening": self._voice_rec is not None,
                 "meeting": {"id": m["id"], "start": m["start"], "title": m["title"]} if m else None,
-                "language": self.cfg.voice_language, "translate": self.cfg.voice_translate,
+                "language": self.cfg.voice_language, "urdu_output": self._urdu_style(),
+                "urdu_outputs": [[k, v] for k, v in URDU_OUTPUT.items()],
                 "languages": [[k, v] for k, v in VOICE_LANGUAGES.items()]}
+
+    def _urdu_style(self) -> str:
+        if self.cfg.voice_translate and self.cfg.voice_urdu == "roman":
+            return "english"  # the old "Write Urdu speech as English text" box was ticked
+        return self.cfg.voice_urdu if self.cfg.voice_urdu in URDU_OUTPUT else "roman"
+
+    def _whisper_language(self) -> str:
+        # Whisper reads spoken Urdu most accurately as "Hindi" (Urdu mode mangles English words like "remind");
+        # Margin then rewrites it in the form you chose
+        return "hi" if self.cfg.voice_language == "ur" else self.cfg.voice_language
+
+    def _urdu_text(self, text: str) -> str:
+        """Whisper's Hindi-letter reading of Urdu speech -> Roman Urdu (or Urdu script / English)."""
+        style = self._urdu_style()
+        if self.cfg.ai_enabled and self._ai_ready():
+            try:
+                out = brain.urdu_rewrite(self.ai, text, style)
+                if out and not (style != "english" and roman.has_devanagari(out)):
+                    return out
+            except AIError as e:
+                log.info("Urdu rewrite skipped: %s", e)
+        return roman.to_roman(text) if roman.has_devanagari(text) else text  # without the AI: letters only
+
+    def _urdu_lines(self, lines: list[str]) -> list[str]:
+        style = self._urdu_style()
+        if self.cfg.ai_enabled and self._ai_ready():
+            try:
+                out = brain.urdu_rewrite_lines(self.ai, lines, style)
+                if out is not lines:
+                    return out
+            except (AIError, ValueError) as e:
+                log.info("Urdu rewrite skipped: %s", e)
+        return [roman.to_roman(x) if roman.has_devanagari(x) else x for x in lines]
 
     def _vocabulary(self) -> str:
         names = []
@@ -488,10 +523,14 @@ class Margin(ModulesMixin):
                 toast("🎙 Didn't hear anything", "Hold Ctrl+Alt+R while you speak, then let go.")
             return {"text": "", "kind": None, "error": "Didn't hear anything"}
         wav = self.voice.dir / "last.wav"
+        lang = self._whisper_language()
         try:
-            text = self.voice.quick_text(wav, self.cfg.voice_language, self.cfg.voice_translate, self._vocabulary())
+            # the English word list only helps English; for Urdu it nudges Whisper towards English words
+            text = self.voice.quick_text(wav, lang, False, self._vocabulary() if lang != "hi" else "")
         except VoiceError as e:
             raise ApiError(502, str(e))
+        if text and (lang == "hi" or is_urdu(self.voice.last_language) or roman.has_devanagari(text)):
+            text = self._urdu_text(text)
         self.store.set_kv("voice_last_text", text)
         if not text:
             return {"text": "", "kind": None, "error": "Couldn't make out any words"}
@@ -540,8 +579,9 @@ class Margin(ModulesMixin):
                 ready = self.cfg.ai_enabled and self._ai_ready()
                 if ready:
                     self._ai_jobs.add("meeting")
-                note = meetings.process(self.store, self.voice, self.ai, m["id"], mic, sysw, self.cfg.voice_language, ready,
-                                        prompt=self._vocabulary())
+                note = meetings.process(self.store, self.voice, self.ai, m["id"], mic, sysw, self._whisper_language(), ready,
+                                        prompt=self._vocabulary() if self._whisper_language() != "hi" else "",
+                                        rewrite=self._urdu_lines)
                 n = sum(1 for a in json.loads(note["actions"] or "[]") if a.get("task_id"))
                 toast("📝 Meeting notes ready", (m["title"] or "Your call") + (f" · {n} task{'s' if n != 1 else ''} added" if n else ""),
                       on_click=self.pad.open)
@@ -772,8 +812,9 @@ class Margin(ModulesMixin):
                 setattr(self.cfg, key, bool(body[key]))
         if body.get("voice_language") in VOICE_LANGUAGES:
             self.cfg.voice_language = body["voice_language"]
-        if "voice_translate" in body:
-            self.cfg.voice_translate = bool(body["voice_translate"])
+        if body.get("voice_urdu") in URDU_OUTPUT:
+            self.cfg.voice_urdu = body["voice_urdu"]
+            self.cfg.voice_translate = False
         if "calendar_urls" in body:
             raw = body["calendar_urls"]
             items = raw if isinstance(raw, list) else str(raw).splitlines()

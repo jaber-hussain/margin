@@ -21,3 +21,17 @@ def test_prefers_the_accurate_model_and_ignores_partial_downloads(tmp_path):
 def test_vocabulary_lists_clients_first_once():
     w = vocabulary(["Pumpkindeal", "pumpkindeal", "AJ", "", "Tellajob"])
     assert w.startswith("Pumpkindeal, Tellajob. RAG, LLM")
+
+
+def test_hindi_letters_to_roman_urdu_without_the_ai():
+    from margin import roman
+    text = "मुझे कल को एक प्रोजेक्ट पर काम करना तो मुझे रिमाइंड कर देना कल को"
+    out = roman.to_roman(text)
+    assert not roman.has_devanagari(out)
+    assert out.lower().startswith("mujhe kal ko ek projekt par kaam karna to mujhe rimaaind kar dena kal ko")
+    assert roman.to_roman("Call Ahmed at 5") == "Call Ahmed at 5"
+
+
+def test_is_urdu_covers_whispers_hindi_label():
+    from margin.voice import is_urdu
+    assert is_urdu("hindi") and is_urdu("hi") and is_urdu("ur") and not is_urdu("english")

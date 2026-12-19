@@ -114,3 +114,17 @@ def test_nothing_heard_when_no_side_has_speech():
     row = meetings.start_row(s, "")
     note = meetings.process(s, FakeVoice({}), None, row["id"], None, None)
     assert "Nothing was heard" in note["error"]
+
+
+def test_urdu_sides_are_rewritten(tmp_path):
+    s = Store(":memory:")
+    row = meetings.start_row(s, "")
+
+    class UrduVoice(FakeVoice):
+        last_language = "hi"
+
+    you = recorder.write_wav(tmp_path / "you.wav", np.zeros(16000, dtype=np.int16))
+    v = UrduVoice({"you.wav": [{"start": 0, "end": 2, "text": "मुझे कल रिमाइंड कर देना"}]})
+    note = meetings.process(s, v, None, row["id"], you, None, ai_ready=False,
+                            rewrite=lambda lines: ["mujhe kal remind kar dena" for _ in lines])
+    assert json.loads(note["transcript"])[0]["text"] == "mujhe kal remind kar dena"

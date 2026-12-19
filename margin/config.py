@@ -67,7 +67,8 @@ class Config:
     ai_keep_alive: str = "10m"  # how long the model stays in VRAM after use
     ai_url: str = "http://127.0.0.1:11434"
     voice_language: str = "auto"   # auto (English or Urdu), en, ur
-    voice_translate: bool = False  # write Urdu speech as English text
+    voice_translate: bool = False  # old setting; True now means voice_urdu = "english"
+    voice_urdu: str = "roman"      # how Urdu speech is written: roman (Roman Urdu), urdu (Urdu script), english
     calendar_urls: list = field(default_factory=list)  # secret iCal addresses (read-only)
     git_roots: list = field(default_factory=list)  # repos, or folders of repos, to read your commits from
     github_enabled: bool = False                    # also ask GitHub for your PRs and issues (opt-in)

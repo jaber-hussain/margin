@@ -47,6 +47,7 @@ class Voice:
         self.progress: dict = {"state": "idle"}
         self._lock = threading.Lock()
         self.quick = QuickServer(self)
+        self.last_language = ""
 
     # -------------------------------------------------------------- state
     def exe(self) -> Path | None:
@@ -91,9 +92,12 @@ class Voice:
         os.replace(part, dest)
 
     def quick_text(self, wav: Path, language: str = "auto", translate: bool = False, prompt: str = "") -> str:
-        """A short clip to text through the warm server; falls back to the one-off program."""
+        """A short clip to text through the warm server; falls back to the one-off program.
+        The language Whisper detected is left in `last_language`."""
         try:
-            return self.quick.transcribe(wav, language, translate, prompt)
+            text = self.quick.transcribe(wav, language, translate, prompt)
+            self.last_language = getattr(self.quick, "language", language)
+            return text
         except VoiceError as e:
             log.info("quick transcription fell back: %s", e)
             return join(self.transcribe(wav, language, translate, timeout=120, prompt=prompt))
@@ -168,7 +172,7 @@ class Voice:
             raise VoiceError("Set up voice in Settings first")
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "out"
-            args = [str(exe), "-m", str(model), "-f", str(wav), "-l", language if language in LANGUAGES else "auto",
+            args = [str(exe), "-m", str(model), "-f", str(wav), "-l", language if language in LANGUAGES or language == "hi" else "auto",
                     "-oj", "-of", str(base), "-np", "-t", str(max(2, (os.cpu_count() or 4) - 2))]
             if translate:
                 args.append("-tr")
@@ -183,6 +187,7 @@ class Voice:
             if r.returncode != 0 or not out.is_file():
                 raise VoiceError(f"Transcribing failed: {(r.stderr or r.stdout)[-300:].strip()}")
             data = json.loads(out.read_text(encoding="utf-8", errors="replace"))
+        self.last_language = str((data.get("result") or {}).get("language") or language)
         segs = []
         for s in data.get("transcription", []):
             text = (s.get("text") or "").strip()
@@ -304,7 +309,7 @@ class QuickServer:
         if not self.ensure(wait=True):
             raise VoiceError("The speech server didn't start")
         boundary = uuid.uuid4().hex
-        fields = {"response_format": "json", "language": language if language in LANGUAGES else "auto",
+        fields = {"response_format": "verbose_json", "language": language if language in LANGUAGES or language == "hi" else "auto",
                   "translate": "true" if translate else "false", "temperature": "0"}
         if prompt:
             fields["prompt"] = prompt
@@ -321,6 +326,7 @@ class QuickServer:
         finally:
             self.last = time.time()
         text = (data.get("text") or "").strip()
+        self.language = str(data.get("language") or data.get("detected_language") or language)
         return "" if text in ("[BLANK_AUDIO]", "[Music]") else text
 
 
@@ -339,6 +345,14 @@ def vocabulary(names: list[str]) -> str:
             seen.add(n.lower())
             words.append(n)
     return (", ".join(words[:40]) + ". " if words else "") + GLOSSARY + "."
+
+
+def is_urdu(language: str) -> bool:
+    """Whisper calls spoken Urdu "Hindi" more often than not (they sound almost the same)."""
+    return (language or "").lower() in ("hi", "hindi", "ur", "urdu")
+
+
+URDU_OUTPUT = {"roman": "Roman Urdu", "urdu": "Urdu script", "english": "English"}
 
 
 def join(segs: list[dict]) -> str:

@@ -269,7 +269,9 @@
     if ($("st-voice-lang").options.length !== (v.languages || []).length)
       $("st-voice-lang").innerHTML = (v.languages || []).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
     $("st-voice-lang").value = v.language || "auto";
-    $("st-voice-tr").checked = !!v.translate;
+    if ($("st-voice-urdu").options.length !== (v.urdu_outputs || []).length)
+      $("st-voice-urdu").innerHTML = (v.urdu_outputs || []).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
+    $("st-voice-urdu").value = v.urdu_output || "roman";
   }
   $("st-voice-setup").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-voice]"); if (!b) return;
@@ -287,7 +289,7 @@
       : `<p class="muted tiny">No clip yet. Hold Ctrl+Alt+R, or press the mic in the capture box, and say something.</p>`;
   });
   $("st-voice-lang").addEventListener("change", (e) => api("POST", "/api/settings", { voice_language: e.target.value }).then(() => refresh()));
-  $("st-voice-tr").addEventListener("change", (e) => api("POST", "/api/settings", { voice_translate: e.target.checked }).then(() => refresh()));
+  $("st-voice-urdu").addEventListener("change", (e) => api("POST", "/api/settings", { voice_urdu: e.target.value }).then(() => refresh()));
 
   // Focus block: a bar with the time left while it runs, then the result for a few minutes.
   let focusTimer = null, focusSeen = Number(localStorage.getItem("margin.focusSeen") || 0);

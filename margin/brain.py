@@ -401,3 +401,34 @@ def meeting_notes(ai, transcript: str, title: str = "") -> dict:
     return {"summary": str(r.get("summary", "")).strip()[:1500],
             "decisions": [str(x).strip()[:200] for x in r.get("decisions", []) if str(x).strip()][:10],
             "actions": acts[:15]}
+
+
+# ========================================================== spoken Urdu
+_URDU_BASE = ("The text is a speech-to-text transcript of someone speaking Urdu, often mixed with English words. "
+              "It may be written in Hindi (Devanagari) or Urdu letters and may have small recognition errors; fix "
+              "obvious ones from context (an English word heard wrongly, for example). Don't add anything that wasn't said. ")
+URDU_STYLE = {
+    "roman": "Rewrite it in Roman Urdu: Urdu written with English letters, the way people type in chats "
+             "(mujhe, kal, karna hai). Keep English words in English. Never use Hindi (Devanagari) letters.",
+    "urdu": "Rewrite it in Urdu script, the Arabic-style letters Urdu is written in (like: مجھے کل یاد دلانا). "
+            "Never use Hindi (Devanagari) letters. Write English words in Urdu letters as they were said.",
+    "english": "Translate it into natural English.",
+}
+
+
+def urdu_rewrite(ai, text: str, style: str = "roman") -> str:
+    out = ai.chat(_URDU_BASE + URDU_STYLE.get(style, URDU_STYLE["roman"]) + " Reply with only the text.", text,
+                  temperature=0.1, max_tokens=400, timeout=60)
+    return re.sub(r"^[\"'“]+|[\"'”]+$", "", out.strip()).strip()
+
+
+def urdu_rewrite_lines(ai, lines: list[str], style: str = "roman") -> list[str]:
+    """The same, for a meeting transcript: one call, same number of lines back (else the originals)."""
+    if not lines:
+        return lines
+    schema = {"type": "object", "properties": {"lines": {"type": "array", "items": {"type": "string"}}}, "required": ["lines"]}
+    r = ai.chat_json(_URDU_BASE + URDU_STYLE.get(style, URDU_STYLE["roman"]) +
+                     ' The input is a JSON list of lines; reply with {"lines": [...]} with exactly one output line per input line.',
+                     json.dumps(lines, ensure_ascii=False), schema, temperature=0.1, max_tokens=4000, timeout=600)
+    got = [str(x).strip() for x in r.get("lines", [])]
+    return got if len(got) == len(lines) else lines

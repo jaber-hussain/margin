@@ -54,13 +54,25 @@ def calendar_title(store: Store, start: int, end: int) -> str:
 
 
 def process(store: Store, voice, ai, note_id: int, mic_wav: Path | None, sys_wav: Path | None, language: str = "auto",
-            ai_ready: bool = True, prompt: str = "") -> dict:
+            ai_ready: bool = True, prompt: str = "", rewrite=None) -> dict:
     """Transcribe, summarise and create tasks for one recorded meeting. Updates the row as it goes."""
     note = store.get("meeting_notes", note_id)
     try:
         kw = {"prompt": prompt} if prompt else {}
-        you = voice.transcribe(mic_wav, language, **kw) if mic_wav and mic_wav.exists() else []
-        them = voice.transcribe(sys_wav, language, **kw) if sys_wav and sys_wav.exists() else []
+
+        def side(wav):
+            if not (wav and wav.exists()):
+                return []
+            segs = voice.transcribe(wav, language, **kw)
+            lang = getattr(voice, "last_language", "")
+            # spoken Urdu comes back in Hindi letters: rewrite it (Roman Urdu by default)
+            if rewrite and segs and (language == "hi" or (lang or "").lower() in ("hi", "hindi", "ur", "urdu")):
+                texts = rewrite([x["text"] for x in segs])
+                segs = [dict(x, text=t) for x, t in zip(segs, texts)]
+            return segs
+
+        you = side(mic_wav)
+        them = side(sys_wav)
     except Exception as e:  # noqa: BLE001 - shown on the note
         store.update("meeting_notes", note_id, {"status": "failed", "error": f"Transcribing failed: {e}"})
         raise
