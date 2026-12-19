@@ -1,6 +1,6 @@
 [package]
 name = "margin"
-version = "0.4.0"
+version = "0.5.0"
 description = "Margin pad: the window shell (Tauri). The Python core does the work."
 edition = "2021"
 
