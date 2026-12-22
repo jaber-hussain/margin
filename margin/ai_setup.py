@@ -31,7 +31,7 @@ OLLAMA_EXE = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / 
 def pick_models(vram_mb: float | None) -> list[str]:
     """Best chat model first; later ones are fallbacks if a download fails."""
     if vram_mb and vram_mb >= 10_000:
-        return ["qwen3.5:9b", "qwen3:8b"]
+        return ["gemma4:12b", "qwen3:8b"]
     if vram_mb and vram_mb >= 6_000:
         return ["qwen3:4b", "qwen3.5:4b", "llama3.2:3b"]
     return ["qwen3:1.7b", "llama3.2:1b"]

@@ -75,11 +75,11 @@ Everything else that uses the internet stays off until you set it up:
 ## Local AI setup
 
 On first run the pad offers **Set up local AI**. That installs Ollama, picks a model that fits your GPU
-(Qwen 3.5 9B on 10 GB+), and downloads a small search model. You can also do it yourself:
+(Gemma 4 12B on 10 GB+), and downloads a small search model. You can also do it yourself:
 
 ```powershell
 winget install Ollama.Ollama
-ollama pull qwen3.5:9b
+ollama pull gemma4:12b
 ollama pull nomic-embed-text
 ```
 

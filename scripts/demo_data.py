@@ -221,7 +221,7 @@ def seed(app) -> None:
         s.insert("snippets", {"title": title, "lang": lang, "body": body, "tags": tags})
     for title, status, model, metrics in (("Chunk size for policy PDFs", "done", "nomic-embed-text", "recall@5: 0.81 (512) vs 0.74 (1024)"),
                                           ("Reranker on ShopAI search", "running", "bge-reranker", "nDCG@10: 0.62 -> 0.71 so far"),
-                                          ("Qwen vs Llama for booking intents", "planned", "qwen3.5:9b", "")):
+                                          ("Gemma vs Llama for booking intents", "planned", "gemma4:12b", "")):
         s.insert("experiments", {"title": title, "status": status, "model": model, "metrics": metrics})
     for title, status, minutes in (("Lost in the Middle: how LLMs use long contexts", "reading", 35),
                                    ("Evaluating RAG pipelines in practice", "to-read", 20),

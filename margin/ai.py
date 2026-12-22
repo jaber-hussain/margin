@@ -21,7 +21,7 @@ from typing import Any
 
 log = logging.getLogger("margin.ai")
 
-PREFERRED_MODELS = ["qwen3.5:9b", "qwen3:8b", "gemma4:12b", "llama3.1:8b"]
+PREFERRED_MODELS = ["gemma4:12b", "qwen3.5:9b", "qwen3:8b", "llama3.1:8b"]
 
 
 class AIError(RuntimeError):
@@ -36,7 +36,7 @@ class LocalAI:
         self.keep_alive = keep_alive
         self.num_ctx = num_ctx
         self.lock = threading.Lock()
-        self._no_think = True  # Qwen-style models: skip the slow "thinking" phase
+        self._no_think = True  # Gemma and Qwen: skip the slow "thinking" phase
         self.last_error: str | None = None
         self.last_ms: int | None = None
         self.last_cut = False  # the last answer hit its length limit
