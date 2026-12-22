@@ -15,12 +15,12 @@
   html[data-theme="dark"] body { background: rgba(13,13,16,.78); color: #8b8b95; }
   html[data-theme="light"] body { background: rgba(246,246,248,.86); color: #6c6c76; }
   .c { height: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; }
-  .m { width: 30px; height: 30px; border-radius: 8px; animation: p 1.4s ease-in-out infinite; }
+  .m { width: 30px; height: 30px; animation: p 1.4s ease-in-out infinite; }
   @keyframes p { 50% { opacity: .45; transform: scale(.94); } }
   /* thin strip (side dock): stack vertically at the top */
   @media (max-width: 140px) { .c { flex-direction: column; justify-content: flex-start; padding-top: 12px; } }
   /* tiny island: compact row */
-  @media (max-height: 60px) { .m { width: 16px; height: 16px; border-radius: 4px; } }
+  @media (max-height: 60px) { .m { width: 16px; height: 16px; } }
 </style>
 </head>
 <body><div class="c"><img class="m" src="logo.png" alt=""><span>starting</span></div></body>

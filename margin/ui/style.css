@@ -84,7 +84,7 @@ svg.i { width: 15px; height: 15px; flex: none; vertical-align: -3px; }
   border-left: 1px solid var(--t-border); cursor: pointer; user-select: none;
 }
 .s-logo { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 9px; background: none; }
-.s-logo img { display: block; width: 30px; height: 30px; border-radius: 8px; }
+.s-logo img { display: block; width: 30px; height: 30px; }
 .s-btn { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--t-border); border-radius: var(--t-r-sm); background: var(--t-surface); color: var(--t-text-2); }
 .s-btn:hover { background: var(--t-surface-2); color: var(--t-text); }
 .s-badge.alert, #island .i-badge {
@@ -117,7 +117,7 @@ body:is([data-mode="strip"], [data-mode="tucked"]) :is(#modal, #settings) { disp
   cursor: pointer; user-select: none; transition: background .15s;
 }
 #island:hover { background: var(--t-island-hover); }
-#island .i-logo { flex: none; width: 16px; height: 16px; border-radius: 4px; }
+#island .i-logo { flex: none; width: 16px; height: 16px; }
 #island .i-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #island .i-text b { color: var(--t-warn); font-weight: 600; }
 #island .i-badge { min-width: 16px; height: 16px; padding: 0 4px; }

@@ -25,7 +25,7 @@ def ensure_registered() -> bool:
     try:
         icon = DATA_DIR / "margin-icon.png"
         src = UI_DIR / "icon.png"
-        if src.exists() and (not icon.exists() or icon.stat().st_size != src.stat().st_size):
+        if src.exists() and (not icon.exists() or icon.read_bytes() != src.read_bytes()):
             DATA_DIR.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, icon)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _KEY) as k:
