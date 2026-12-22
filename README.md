@@ -10,16 +10,18 @@
 </p>
 
 <p align="center">
-  <img src="assets/screens/today-dark.jpg" width="240" alt="Today, dark theme">
-  <img src="assets/screens/day-dark.jpg" width="240" alt="Your day explained by the local AI">
-  <img src="assets/screens/clients-light.jpg" width="240" alt="Client pipeline with lead spotting, light theme">
-  <img src="assets/screens/money-light.jpg" width="240" alt="Hours, invoices and earnings">
+  <img src="assets/screens/today-dark.jpg" width="210" alt="Today, dark theme: the task to do first, a line from the local AI and the day's load">
+  <img src="assets/screens/plan-dark.jpg" width="210" alt="Tasks, Plan: today's tasks in order, against the end of the work day">
+  <img src="assets/screens/time-light.jpg" width="210" alt="Time, light theme: your day by kind of work and by client">
+  <img src="assets/screens/money-light.jpg" width="210" alt="Money: this month, what's unpaid and what's coming in">
 </p>
+<p align="center"><sub>Sample data.</sub></p>
 
-Margin docks a slim strip to the right edge of the screen. Windows make room for it, and it hides during
-fullscreen games and videos. Hover it or press **Ctrl+Alt+Space** to open the pad and type anything:
-a note, a task, a reminder, a question, a lead. It was built for freelancers who juggle code, clients and
-too many tabs.
+Margin is a small bar at the top of your screen that shows what's next. Click it, or press **Ctrl+Alt+Space**
+anywhere, and the pad drops open: type a note, a task, a reminder, a question or a lead. It closes when you go back
+to your work, and hides during fullscreen games and videos. The bar can also tuck itself away until your mouse
+touches the top edge, or sit as a strip on the left or right edge of the screen. It was built for freelancers who
+juggle code, clients and too many tabs.
 
 ## Download
 
@@ -36,25 +38,39 @@ CPUs get a smaller model.
 |---|---|
 | **Capture anything** | `call Ahmed friday 4pm` becomes a reminder, `todo: update portfolio` a task, and anything else a note. Understands `in 20 min`, `tomorrow morning`, `every monday 10am`, `weekdays 11am`… |
 | **Reminders everywhere** | Windows notifications plus your phone through [ntfy](https://ntfy.sh). They're scheduled ahead, so your phone rings even when the PC is off. Missed ones wait under *While you were away*. |
-| **Your day** | A private timeline of which app and window you used, with time per app, away time and a list of your day. No keystrokes, no screenshots. |
-| **Local AI** | Reads what you type (English, Urdu, Roman Urdu…), explains your day as real tasks plus a standup, writes a morning brief and answers `? questions` about your notes and timeline. It runs on your GPU through [Ollama](https://ollama.com). Nothing leaves the PC. |
-| **Clients** | A lead pipeline (Found → Messaged → Proposal → Client), follow-up reminders, Upwork/LinkedIn pages you spent time on offered as leads, and AI-drafted proposals and follow-ups. |
-| **Money** | Each client has a way of paying: Upwork hourly, Upwork fixed-price, monthly retainer, fixed project or direct hourly. Margin counts hours from your timeline, invoices only where you bill yourself (retainer months, milestones, direct hours), takes platform fees off payouts, shows what's coming in and when, and gives each client an effective hourly rate. |
+| **Your time** | A private record of which app and window you used, drawn as one bar for the day: client work, coding, calls, job hunting, away. Hours per client, and one card to sort the time that has no client yet. No keystrokes, no screenshots. |
+| **Local AI** | Reads what you type (English, Urdu, Roman Urdu…), writes a morning brief and a standup, and answers `? questions` about your notes, clients and time. It runs on your GPU through [Ollama](https://ollama.com). |
+| **Clients** | Leads by whose turn it is, reminders to follow up, Upwork/LinkedIn pages you spent time on offered as leads, and AI-drafted proposals and follow-ups. Current clients and salaried jobs have their own lists. |
+| **Money** | Each client has a way of paying: Upwork hourly, Upwork fixed-price, monthly retainer, fixed project, direct hourly or a salary. Margin counts hours from your timeline, invoices only where you bill yourself (retainer months, milestones, direct hours), takes platform fees off payouts, shows what's coming in and when, and works out an effective hourly rate. |
 | **Tools** | Prompt library with versions and a test run on the local model, snippets, an experiment log, a reading list built from papers you opened, and a live GPU monitor. |
-| **Plan your day** | Tasks has Plan (pick and order today's tasks, with estimates against the free hours left), Week, and a To do / Doing / Done board per client. Focus blocks of 25 or 50 minutes nudge you when you drift and log focused vs drifted minutes. |
+| **Plan your day** | Today starts with the one task to do first and shows how full the day is. Tasks has a List, a Plan (drag tasks into order, with estimates against the end of your work day, for today and the days ahead) and a To do / Doing / Done board. Focus blocks of 25 or 50 minutes nudge you when you drift. |
 | **Voice and calls** | Hold **Ctrl+Alt+R**, speak (English or Urdu), let go: it's saved like typed text. Record a call and get a transcript (You / Them), a summary and your action items as tasks. Speech becomes text on your GPU with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). |
 | **Reports and questions** | A weekly report every Monday; `?` questions about your clients and money; standups built from your commits and GitHub PRs; timesheets per client as PDF or CSV; totals in your home currency. |
 | **Calendar and phone** | Meetings from your calendar's secret iCal address on the timeline and in client hours (read-only). Send notes, tasks and reminders to Margin from your phone. |
 | **Safe data** | A daily backup, plus an optional encrypted copy in a second place (another drive or a cloud folder) and a Restore button. |
 | **Search by meaning** | Type `/that medical messaging project` and it finds the clinic WhatsApp bot note. |
-| **Looks** | Light, dark or follow Windows, with a frosted-glass window. |
+| **Looks** | Light, dark or follow Windows. Optional frosted glass that stays readable at every strength. |
 
 ## Privacy
 
 Everything is stored locally in `%APPDATA%\Margin` (SQLite), with a backup copy every day.
 Uninstalling Margin leaves that folder alone.
-The only things that leave your PC are phone reminders, and only if you turn them on: the text goes through
-ntfy.sh (you can hide it). The AI, search and timeline never touch the internet.
+The AI, search, voice and timeline run on your PC; what you write and record isn't sent to any AI service.
+
+**Phone reminders are on by default.** The text of each reminder, and the first line of the weekly report, goes through
+[ntfy.sh](https://ntfy.sh) under a long random topic name that works like a password.
+In Settings → iPhone reminders you can turn it off, or send only the word "Reminder" instead of the text.
+
+Everything else that uses the internet stays off until you set it up:
+
+| | |
+|---|---|
+| Notes and tasks from your phone | come in through [ntfy.sh](https://ntfy.sh) |
+| Calendar | reads the secret iCal address you paste |
+| Pull requests in your standup | asks GitHub for your own PRs and issues |
+| Exchange rates | asks open.er-api.com, sending only the currency code |
+| An encrypted second backup | goes to the folder you pick, which can be a cloud folder |
+| Setting up the AI or voice | downloads Ollama, the models and whisper.cpp once |
 
 ## Local AI setup
 
@@ -74,7 +90,8 @@ ollama pull nomic-embed-text
 | **Ctrl+Alt+Space** (or **Ctrl+Alt+M**) | quick capture from anywhere |
 | **Hold Ctrl+Alt+R** | speak a note, task or reminder (after setting up Voice in Settings) |
 | **Enter** / **Shift+Enter** | save / new line |
-| **Tab** | switch note / task / reminder |
+| **Tab** | switch note / task / reminder while typing |
+| **Alt+1** … **Alt+7** | Today, Tasks, Notes, Time, Clients, Money, Tools |
 | `?` … | ask the local AI |
 | `/` … | search by meaning |
 | `lead:` … | add a lead |
@@ -99,16 +116,20 @@ cargo install tauri-cli --version "^2" --locked
 cd shell; cargo tauri build                                               # -> shell\target\release\bundle\nsis\Margin_*_x64-setup.exe
 ```
 
-Pushing a tag like `v0.3.0` builds the installer on GitHub Actions and attaches it to a release.
+Pushing a tag like `v0.5.6` builds the installer on GitHub Actions and attaches it to a release.
 
 UI work without the window: `.\.venv\Scripts\python.exe scripts\dev_server.py`, then open http://127.0.0.1:47822.
 That uses separate test data in `data-dev\`.
+
+The design rules are in [docs/DESIGN.md](docs/DESIGN.md). After a UI change, run `scripts\demo_server.py` (invented sample
+data) and then `scripts\audit_ui.py`: it checks contrast, labels and keyboard use on every screen, and must end with
+`PASS`. Both need `pip install time-machine websocket-client`; the audit also needs Microsoft Edge.
 
 ## How it's built
 
 ```
 margin.exe  (Tauri / Rust, shell/)          margin-core  (Python, margin/)
-  window docked on the screen edge   <-->     notes, tasks, reminders, phone push, backups
+  bar and pad window                 <-->     notes, tasks, reminders, phone push, backups
   tray, global shortcut, autostart            activity timeline, local AI (Ollama), search
   single instance, fullscreen hiding          serves the pad page + API on 127.0.0.1 (per-run token)
 ```
@@ -121,15 +142,20 @@ margin/
   capture.py     note / task / reminder
   reminders.py   fires reminders, missed alerts, phone sync
   phone.py       ntfy push (schedule / update / cancel)
-  activity.py    timeline tracker and day summary
+  activity.py, dayview.py        timeline tracker, and the Time screen's figures
   ai.py, brain.py, ai_setup.py   local AI client, prompts, one-click setup
   crm.py         clients, follow-ups, lead spotting, hours, invoices
   billing.py     how each client pays: retainers, milestones, Upwork payouts and fees
+  voice.py, recorder.py, meetings.py   speech to text and call notes
+  calendar_sync.py, gitlog.py, fx.py   calendar, commits and PRs, exchange rates
+  insights.py, timesheet.py      weekly report and timesheets
+  backup.py      daily, encrypted and restore
   toolkit.py     prompts, reading list, GPU stats
   search.py      embeddings index + search by meaning
   ui/            the pad (HTML/CSS/JS, no framework)
 shell/           Tauri window: docking, tray, shortcuts, autostart, installer config
-scripts/         icons, dev server
+docs/DESIGN.md   the design system
+scripts/         icons, dev server, sample data, screenshots, UI checks
 ```
 
 ## License
