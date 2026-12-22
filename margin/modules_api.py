@@ -360,7 +360,7 @@ class ModulesMixin:
     def fx_set(self, body: dict) -> dict:
         home = self._home()
         if not home:
-            raise ApiError(400, "Set your home currency in Settings · My business first")
+            raise ApiError(400, "Set your home currency in Settings · Business details first")
         try:
             fx.set_rate(self.store, str(body.get("currency", "")), home, float(body.get("rate") or 0))
         except ValueError as e:
@@ -371,7 +371,7 @@ class ModulesMixin:
     def fx_fetch(self) -> dict:
         home = self._home()
         if not home:
-            raise ApiError(400, "Set your home currency in Settings · My business first")
+            raise ApiError(400, "Set your home currency in Settings · Business details first")
         try:
             got = fx.fetch(self.store, home, self._currencies_used())
         except (OSError, ValueError) as e:

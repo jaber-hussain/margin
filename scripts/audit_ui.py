@@ -39,6 +39,12 @@ MORE = [
     ("prompt", "M.switchTab('tools');" + CLICK2 % "[data-tsub=prompts]" + CLICK2 % "[data-t=open]"),
     *[(f"settings-{p}", f"M.openSettings('{p}');") for p in ("keys", "ai", "voice", "business", "activity", "calendar", "commits", "phone", "backups", "import", "data")],
     ("restore-picked", "await M.openRestore();" + CLICK2 % "input[name=rb]"),
+    ("ai-answer", """const f = window.fetch; window.fetch = async (u, o) => String(u).endsWith('/api/prompts/run') ? new Response(JSON.stringify({ ok: true, data: { model: 'local', ms: 28700, cut: true,
+      output: '# Plan\\n**Bold** and *soft* with `code`.\\n## Lists\\n1. **One:** first\\n    * inner\\n2. two\\n\\n---\\n> quote\\n\\n| A | B |\\n|---|---|\\n| 1 | 2 |\\n\\n```\\nx = 1\\n```' } }), { status: 200 }) : f(u, o);
+      M.switchTab('tools');""" + CLICK2 % "[data-tsub=prompts]" + CLICK2 % "[data-t=open]" + CLICK2 % "[data-pr=run]"),
+    ("nobody-to-invoice", """const f = window.fetch; window.fetch = async (u, o) => { const r = await f(u, o); if (!/\\/api\\/desk/.test(String(u))) return r;
+      const j = await r.json(); j.data.clients = j.data.clients.filter((c) => c.is_job); j.data.invoices = []; return new Response(JSON.stringify(j), { status: 200 }); };
+      M.switchTab('money');""" + CLICK2 % "[data-mview=invoices]" + CLICK2 % "[data-m=blank-invoice]"),
     ("question", "M.ask('Delete it?', 'This can\\'t be undone.', 'Delete', () => {});"),
 ]
 

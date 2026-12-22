@@ -90,7 +90,7 @@ this and checks contrast).
 
 `AppHeader`, `CaptureBar`, `TabBar`, `SubTabs`, `SectionHeader`, `TaskRow`, `PlanRow`, `PersonRow`,
 `HeroCard`, `AiStrip`, `AiSuggestion`, `CapacityBar`, `TimelineBar`, `BarRow`, `ColumnChart` (one series over time: last column indigo, earlier ones grey), `StatTile`, `Card`, `WarnCard`,
-`LineRow` (title + meta + one action, for plain lists), `FindBar` (search + the one add button), `Segmented` (2–3 choices), `CheckRow` (`.c-switch`), `LiveCard` (running now), `Empty` (nothing here + what to do), `Input` (`.c-input`, 36 px; 32 px in inline forms), `Sheet`,
+`LineRow` (title + meta + one action, for plain lists), `FindBar` (search + the one add button), `Segmented` (2–3 choices), `CheckRow` (`.c-switch`), `LiveCard` (running now), `Empty` (nothing here + what to do), `RichText` (`C.richText`: AI answers with their Markdown shown as headings, bold and lists; never raw `##` or `**`), `Input` (`.c-input`, 36 px; 32 px in inline forms), `Sheet`,
 `Chip` (grey; red `late` and green `ok` for invoice and milestone status only), `Button` (primary / secondary / ghost / strong, strong only on amber cards; 38 / 32 / 28), `IconButton` (36×36, `aria-label` required), `KeyHint`,
 `StatusFooter`, `CollapsedRow`, `Menu`, `Popover`. They live in `margin/ui/components.js`, styled in
 `margin/ui/css/components.css`.

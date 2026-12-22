@@ -166,8 +166,10 @@
       <div id="pr-out" role="status"></div>
       ${versions.length > 1 ? C.sectionHeader("Versions", { count: versions.length }) + versions.map((v) => C.lineRow({ title: `Version ${v.version}${v.note ? ` · ${v.note}` : ""}`, attrs: `data-v="${v.version}"`,
         metaHTML: `<span>${day(v.created_at)}</span>${code(v.body)}`, rightHTML: v.version === p.version ? C.chip("Current") : "" })).join("") : ""}`);
-    const out = (html, meta = "") => { $("pr-out").innerHTML = `<div class="c-card"><div class="tl-out">${html}</div>${meta ? `<p class="c-hint">${meta}</p>` : ""}</div>`; };
+    const out = (html, meta = "") => { $("pr-out").innerHTML = `<div class="c-card"><div class="tl-out">${html}</div>${meta ? `<div class="tl-outf"><p class="c-hint">${meta}</p>${C.button("Copy", { size: 28, icon: "copy", attrs: 'data-pr="copy" aria-label="Copy the answer"' })}</div>` : ""}</div>`; };
+    let answer = "";
     const PR = {
+      copy: async () => { try { await navigator.clipboard.writeText(answer); toastMsg("Copied"); } catch { toastMsg("Couldn't copy"); } },
       save: async () => {
         const data = { name: $("pr-name").value.trim(), tags: $("pr-tags").value, body: $("pr-body").value, note: p.id ? $("pr-note").value : "" };
         if (!data.name) { $("pr-name").focus(); return toastMsg("Give it a name first"); }
@@ -180,10 +182,11 @@
         showUndo("Prompt deleted", () => api("POST", `/api/prompts/${p.id}/restore`).then(load));
       },
       run: async (b) => {
-        b.disabled = true; out('<span class="spin"></span>Running on your GPU…');
+        b.disabled = true; out('<span class="spin"></span>Running on your GPU… A long answer can take a few minutes.');
         try {
           const r = await api("POST", "/api/prompts/run", { body: $("pr-body").value, input: $("pr-input").value, temperature: $("pr-temp").value });
-          if ($("pr-out")) out(esc(r.output), `${esc(r.model)} · ${(r.ms / 1000).toFixed(1)} s`);
+          answer = r.output;
+          if ($("pr-out")) out(C.richText(r.output), `${esc(r.model)} · ${(r.ms / 1000).toFixed(1)} s${r.cut ? " · Stopped early: the answer hit the model's length limit" : ""}`);
         } catch (err) { if ($("pr-out")) out(esc(err.message)); }
         b.disabled = false;
       },

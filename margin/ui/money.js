@@ -68,7 +68,7 @@
             h.match ? (h.secs ? dur(h.secs) : "no hours") : `<span class="warn">hours aren't counted yet</span>`,
             b.effective_rate == null ? "" : `<span class="${b.below_target ? "warn" : ""}">${money(b.effective_rate, h.currency)}/h${b.below_target ? ", below target" : ""}</span>`,
             esc(b.label || "")]) });
-        }).join("")}</div>${d.target_rate ? `<p class="c-hint">Your target is ${money(d.target_rate, profileCur())}/h after fees. Change it in Settings, My business.</p>` : ""}`;
+        }).join("")}</div>${d.target_rate ? `<p class="c-hint">Your target is ${money(d.target_rate, profileCur())}/h after fees. Change it in Settings, Business details.</p>` : ""}`;
     } else {
       html += `<div class="c-empty mn-gap"><b>No clients yet.</b><span>When you win a lead, set its stage to Client and choose how they pay. Hours, invoices and payments then show up here.</span></div>`;
     }
@@ -85,7 +85,7 @@
   function invoicesHTML(d) {
     const of = (s) => d.invoices.filter((i) => i.status === s);
     const sent = of("sent").sort((a, b) => a.due_at - b.due_at), drafts = of("draft"), paid = of("paid");
-    if (!d.invoices.length) return `<div class="c-empty"><b>No invoices yet.</b><span>Press Invoice to make one from the hours you tracked. Your name and payment details come from Settings, My business.</span></div>`;
+    if (!d.invoices.length) return `<div class="c-empty"><b>No invoices yet.</b><span>Press Invoice to make one from the hours you tracked. Your name and payment details come from Settings, Business details.</span></div>`;
     const sec = (t, rows, extra = "", all = rows) => (rows.length ? C.sectionHeader(t, { count: all.length }) + rows.map(invoiceRow).join("") + extra : "");
     return sec("Unpaid", sent) + sec("Drafts", drafts) + sec("Paid", D.allPaid ? paid : paid.slice(0, FEW), more(paid.length, D.allPaid, "all-paid"), paid);
   }
@@ -138,10 +138,16 @@
     },
     "blank-invoice": () => {
       const billable = D.data.clients.filter((c) => !c.is_job);
-      if (!billable.length) return toastMsg("Add a client first (stage: Client)");
+      if (!billable.length) return noOneToInvoice(D.data.clients);
+      const pay = Object.fromEntries(D.data.clients_money.map((x) => [x.client_id, x]));
+      const byHours = (v) => !(pay[v.client_id] || {}).can_invoice_month;  // a monthly retainer is invoiced as its amount
       form("New invoice", [{ key: "client_id", label: "Client", type: "select", options: billable.map((c) => [c.id, c.name]) },
-        { key: "period", label: "Hours from", type: "select", options: PERIODS },
-        { key: "rate", label: "Hourly rate", type: "number", hint: "Leave empty to use the client's rate." }], {}, async (out) => {
+        { key: "period", label: "Hours from", type: "select", options: PERIODS, show: byHours },
+        { key: "rate", label: "Hourly rate", type: "number", hint: "Leave empty to use the client's rate.", show: byHours }], {}, async (out) => {
+        if (!byHours(out)) {
+          if (pay[out.client_id].invoiced_this_month) return toastMsg("This month's retainer already has an invoice");
+          return ACTS.retainer(Number(out.client_id));
+        }
         const inv = await api("POST", "/api/invoices", { client_id: Number(out.client_id), period: out.period, rate: out.rate || "" });
         await openInvoice(inv.id);
       }, { saveLabel: "Create" });
@@ -163,6 +169,19 @@
     e.stopPropagation();
     try { await ACTS[b.dataset.m](Number(b.dataset.id), b); } catch (err) { toastMsg(err.message); }
   });
+
+  /** "+ Invoice" with nobody to invoice: say why, and offer the way out. */
+  function noOneToInvoice(jobs) {
+    const names = jobs.map((c) => c.name), one = jobs.length === 1;
+    const why = !jobs.length ? C.empty("No clients yet.", "Add the client you want to invoice, or move a lead to the Client stage.")
+      : `<p>${esc(names.join(", "))} ${one ? "is saved as a salaried job" : "are saved as salaried jobs"}. Margin doesn't invoice a salary: you log it with one click when it arrives.</p>
+        <p class="cl-sub">Do you send ${one ? "them" : "one of them"} an invoice? Change “How they pay” to Monthly retainer (same amount every month) or Hourly.</p>`;
+    const body = openSheet("New invoice", `${why}<div class="c-acts">${jobs.map((c, i) => C.button(one ? "Change how they pay" : `Change ${c.name}`, { kind: i ? "secondary" : "primary", size: 38, attrs: `data-no="edit" data-id="${c.id}"` })).join("")}${C.button("Add a client", { kind: jobs.length ? "secondary" : "primary", size: 38, attrs: 'data-no="new"' })}</div>`);
+    body.onclick = async (e) => {
+      const b = e.target.closest("[data-no]"); if (!b) return;
+      try { await (b.dataset.no === "edit" ? M.editClient(Number(b.dataset.id)) : M.newClient()); } catch (err) { toastMsg(err.message); }
+    };
+  }
 
   // ------------------------------------------------------------ one invoice (saves as you go)
   async function openInvoice(id) {

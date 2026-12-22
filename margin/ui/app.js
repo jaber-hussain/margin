@@ -890,14 +890,14 @@
     try {
       const r = await api("POST", "/api/ask", { q });
       lastAnswer = r;
-      a.textContent = r.answer;
+      a.innerHTML = C.richText(r.answer);
       $("answer-meta").textContent = r.ms ? `${(r.ms / 1000).toFixed(1)} s on your GPU` : "";
       $("answer-f").classList.remove("hidden");
     } catch (err) { a.textContent = err.message; }
   }
   $("b-answer-close").addEventListener("click", () => $("answer").classList.add("hidden"));
   $("b-answer-copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText($("answer-a").textContent); toastMsg("Copied"); } catch { toastMsg("Couldn't copy"); }
+    try { await navigator.clipboard.writeText(lastAnswer && !$("answer").classList.contains("searching") ? lastAnswer.answer : $("answer-a").innerText); toastMsg("Copied"); } catch { toastMsg("Couldn't copy"); }
   });
   $("b-answer-note").addEventListener("click", async () => {
     if (!lastAnswer) return;

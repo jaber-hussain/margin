@@ -180,5 +180,58 @@
   /** What a list says when there is nothing in it: a bold line and what to do about it (html is trusted markup). */
   function empty(title, html = "") { return `<div class="c-empty"><b>${esc(title)}</b>${html ? `<span>${html}</span>` : ""}</div>`; }
 
-  window.C = { liveCard, empty, columnChart, lineRow, statTile, barRow, timelineBar, subTabs, aiSuggestion, planRow, esc, iconButton, keyHint, menu, closeMenu, button, sectionHeader, chip, taskRow, personRow, heroCard, aiStrip, capacityBar, collapsedRow };
+  /** Text from the local AI, with its Markdown (## headings, **bold**, lists, ---, tables, code) shown as formatting.
+      Everything is escaped first, so the text can never add markup of its own; links stay plain text. */
+  function richText(text) {
+    const inline = (s) => {
+      const code = [];
+      return esc(s).replace(/`([^`]+)`/g, (_, c) => `\u0001${code.push(c) - 1}\u0001`)
+        .replace(/\*\*\*(?=\S)(.+?)\*\*\*/g, "<b><em>$1</em></b>").replace(/\*\*(?=\S)(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[^\w_])__(?=\S)(.+?)__(?!\w)/g, "$1<b>$2</b>")
+        .replace(/(^|[^\w*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\w*])/g, "$1<em>$2</em>").replace(/~~(?=\S)(.+?)~~/g, "$1")
+        .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1 ($2)").replace(/\\([*_#`~-])/g, "$1")
+        .replace(/\u0001(\d+)\u0001/g, (_, i) => `<code>${code[i]}</code>`);
+    };
+    const lines = String(text ?? "").replace(/[\r\u0001]/g, "").replace(/\t/g, "    ").split("\n");
+    const ITEM = /^( *)(?:([-*+•])|(\d{1,3})[.)]) +(.*)$/, HEAD = /^ {0,3}(#{1,6}) +(.+?)(?: +#+)? *$/, RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/, FENCE = /^ *(```|~~~)/, ROW = /^ *\|.*\| *$/;
+    const special = (l) => !l.trim() || HEAD.test(l) || RULE.test(l) || ITEM.test(l) || FENCE.test(l) || ROW.test(l) || /^ *> ?/.test(l);
+    let html = "", i = 0;
+    const lists = [];  // open lists: { indent, tag }
+    const closeLists = (to = -1) => { while (lists.length && lists[lists.length - 1].indent > to) html += `</li></${lists.pop().tag}>`; };
+    while (i < lines.length) {
+      const l = lines[i]; let m;
+      if (FENCE.test(l)) {
+        const end = l.match(FENCE)[1], body = []; i++;
+        while (i < lines.length && !lines[i].trim().startsWith(end)) body.push(lines[i++]);
+        i++; html += `<pre tabindex="0">${esc(body.join("\n"))}</pre>`;
+      } else if (!l.trim()) i++;
+      else if (RULE.test(l)) { closeLists(); html += "<hr>"; i++; }
+      else if ((m = l.match(HEAD))) { closeLists(); html += `<h4${m[1].length > 2 ? ' class="sub"' : ""}>${inline(m[2].replace(/^\*\*(.+)\*\*$/, "$1"))}</h4>`; i++; }
+      else if ((m = l.match(ITEM))) {
+        const indent = m[1].length, tag = m[3] ? "ol" : "ul";
+        while (lists.length > 1 && lists[lists.length - 1].indent > indent + 1) closeLists(lists[lists.length - 2].indent);
+        let top = lists[lists.length - 1];
+        if (top && indent <= top.indent + 1 && top.tag !== tag) { closeLists(top.indent - 1); top = lists[lists.length - 1]; }
+        if (!top || indent > top.indent + 1) { lists.push({ indent, tag }); html += `<${tag}${m[3] && m[3] !== "1" ? ` start="${m[3]}"` : ""}><li>`; }
+        else html += "</li><li>";
+        const body = [m[4]]; i++;
+        while (i < lines.length && !special(lines[i])) body.push(lines[i++].trim());
+        html += inline(body.join("\n")).replace(/\n/g, "<br>");
+      } else if (ROW.test(l)) {
+        closeLists(); const rows = [];
+        while (i < lines.length && ROW.test(lines[i])) rows.push(lines[i++].trim().slice(1, -1).split("|").map((c) => c.trim()));
+        const head = rows[1] && rows[1].every((c) => /^:?-+:?$/.test(c)) ? rows.splice(0, 2)[0] : null;
+        html += `<div class="c-rich-t" tabindex="0"><table>${head ? `<thead><tr>${head.map((c) => `<th scope="col">${inline(c)}</th>`).join("")}</tr></thead>` : ""}<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      } else {
+        const quote = /^ *> ?/.test(l), body = [];
+        if (!/^ /.test(l)) closeLists();
+        while (i < lines.length && (quote ? /^ *> ?/.test(lines[i]) : !body.length || !special(lines[i]))) body.push(lines[i++].replace(/^ *> ?/, "").trim());
+        const p = `<p>${inline(body.join("\n")).replace(/\n/g, "<br>")}</p>`;
+        html += quote ? `<blockquote>${p}</blockquote>` : p;
+      }
+    }
+    closeLists();
+    return `<div class="c-rich">${html}</div>`;
+  }
+
+  window.C = { richText, liveCard, empty, columnChart, lineRow, statTile, barRow, timelineBar, subTabs, aiSuggestion, planRow, esc, iconButton, keyHint, menu, closeMenu, button, sectionHeader, chip, taskRow, personRow, heroCard, aiStrip, capacityBar, collapsedRow };
 })();

@@ -400,6 +400,27 @@ textarea.c-input, .field textarea, .sheet .form textarea { height: auto; padding
 .c-seg button.on { background: var(--t-tab-active); box-shadow: var(--t-tab-active-shadow); color: var(--t-text); font-weight: 600; }
 .c-seg svg.i { width: 14px; height: 14px; }
 
+/* ---------- RichText: Markdown from the local AI, shown as formatting ---------- */
+.c-rich { white-space: normal; overflow-wrap: anywhere; font-size: var(--t-fs-body); line-height: 21px; }
+.c-rich > * { margin: 0 0 var(--t-s2); }
+.c-rich > :last-child { margin-bottom: 0; }
+.c-rich h4 { margin-top: var(--t-s4); font-size: var(--t-fs-body); font-weight: 600; }
+.c-rich h4.sub { margin-top: var(--t-s3); font-size: var(--t-fs-section); }
+.c-rich > h4:first-child { margin-top: 0; }
+.c-rich b { font-weight: 600; }
+.c-rich :is(ul, ol) { padding-left: 20px; }
+.c-rich li { margin-top: var(--t-s1); }
+.c-rich li :is(ul, ol, p) { margin: var(--t-s1) 0 0; }
+.c-rich li :is(ul, ol) { padding-left: var(--t-s4); }
+.c-rich hr { height: 0; margin: var(--t-s3) 0; border: 0; border-top: 1px solid var(--t-border); }
+.c-rich blockquote { padding-left: var(--t-s3); border-left: 2px solid var(--t-border); color: var(--t-text-2); }
+.c-rich code { padding: 1px var(--t-s1); border-radius: 4px; background: var(--t-surface-2); color: var(--t-text); font: var(--t-fs-meta) var(--t-mono); }
+.c-rich pre { padding: var(--t-s2) var(--t-s3); overflow-x: auto; border-radius: var(--t-r-sm); background: var(--t-surface-2); color: var(--t-text); font: var(--t-fs-meta)/18px var(--t-mono); overflow-wrap: normal; }
+.c-rich-t { overflow-x: auto; }
+.c-rich table { border-collapse: collapse; font-size: var(--t-fs-meta); line-height: 18px; overflow-wrap: normal; }
+.c-rich :is(th, td) { min-width: 72px; padding: 6px var(--t-s3) 6px 0; border-bottom: 1px solid var(--t-border); text-align: left; vertical-align: top; }
+.c-rich th { font-weight: 600; }
+
 /* ---------- CheckRow: a setting that is on or off, with its explanation under the label ---------- */
 .c-switch { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 2px 10px; margin: var(--t-s3) 0; font-size: var(--t-fs-body); line-height: 20px; color: var(--t-text); cursor: pointer; }
 .c-switch input { grid-row: 1; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--t-primary); }

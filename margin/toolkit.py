@@ -6,6 +6,7 @@ import re
 import subprocess
 from datetime import datetime
 
+from .ai import AIError
 from .db import Store, now_ts
 
 EXPERIMENT_STATUSES = ["planned", "running", "done", "dropped"]
@@ -55,8 +56,15 @@ def render_prompt(body: str, test_input: str) -> str:
 
 def run_prompt(ai, body: str, test_input: str, temperature: float = 0.7) -> dict:
     text = render_prompt(body, test_input)
-    out = ai.chat("You are a helpful assistant.", text, temperature=temperature, max_tokens=1200, timeout=240)
-    return {"output": out, "ms": ai.last_ms, "model": ai.model}
+    # The prompt and the answer share the model's window, so the answer gets whatever the prompt leaves free.
+    # A long prompt gets a window twice the size (the model reloads for it, a few seconds).
+    used = len(text.encode()) // 3 + 100  # a safe guess at the tokens
+    window = ai.num_ctx if used <= ai.num_ctx // 2 else ai.num_ctx * 2
+    room = window - used
+    if room < 1000:
+        raise AIError("That's too long for the local model. Shorten the prompt or the test input.")
+    out = ai.chat("You are a helpful assistant.", text, temperature=temperature, max_tokens=room, num_ctx=window, timeout=600)
+    return {"output": out, "ms": ai.last_ms, "model": ai.model, "cut": ai.last_cut}
 
 
 # =========================================================== reading list

@@ -39,6 +39,7 @@ class LocalAI:
         self._no_think = True  # Qwen-style models: skip the slow "thinking" phase
         self.last_error: str | None = None
         self.last_ms: int | None = None
+        self.last_cut = False  # the last answer hit its length limit
 
     # ------------------------------------------------------------- transport
     def _req(self, method: str, path: str, body: dict | None = None, timeout: float = 120) -> Any:
@@ -101,7 +102,7 @@ class LocalAI:
 
     # ------------------------------------------------------------------ calls
     def chat(self, system: str, user: str, schema: dict | None = None, temperature: float = 0.2,
-             timeout: float = 180, max_tokens: int = 1024) -> str:
+             timeout: float = 180, max_tokens: int = 1024, num_ctx: int | None = None) -> str:
         model = self.pick_model()
         if not model:
             raise AIError("Local AI isn't ready (Ollama not running or no model).")
@@ -110,7 +111,7 @@ class LocalAI:
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "stream": False,
             "keep_alive": self.keep_alive,
-            "options": {"temperature": temperature, "num_ctx": self.num_ctx, "num_predict": max_tokens},
+            "options": {"temperature": temperature, "num_ctx": num_ctx or self.num_ctx, "num_predict": max_tokens},
         }
         if schema is not None:
             body["format"] = schema
@@ -129,6 +130,7 @@ class LocalAI:
                     self.last_error = str(e)
                     raise
             self.last_ms = int((time.time() - t0) * 1000)
+            self.last_cut = res.get("done_reason") == "length"
         self.last_error = None
         text = (res.get("message") or {}).get("content", "")
         return _strip_think(text)

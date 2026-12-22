@@ -106,7 +106,7 @@
     const a = b.dataset.c, id = Number(b.dataset.id), currency = M.state().profile_currency || "USD";
     try {
       if (a === "new") return editClient({ stage: "found", source: "upwork", billing: "upwork_hourly", fee_pct: 10, currency });
-      if (a === "new-client") return editClient({ stage: "won", source: "referral", billing: "hourly", fee_pct: 0, billing_day: 1, currency });
+      if (a === "new-client") return newClient();
       if (a === "new-job") return editClient({ stage: "won", source: "other", billing: "salary", fee_pct: 0, billing_day: 1, currency });
       if (a === "spotted") { L.allSpotted = !L.allSpotted; return renderClients(); }
       if (a === "nudge") { await openClient(id); return b.dataset.mine ? undefined : run("followup"); }
@@ -148,6 +148,7 @@
     { key: "match", label: "Words that identify this client's work", hint: "Comma separated, e.g. clinic-bot, ClinicCo. Window titles containing them count as hours for this client." },
     { key: "notes", label: "What they need / job post (paste it, the AI uses it for proposals)", type: "textarea", rows: 6 },
   ];
+  const newClient = () => editClient({ stage: "won", source: "referral", billing: "hourly", fee_pct: 0, billing_day: 1, currency: M.state().profile_currency || "USD" });
   async function editClient(v) {
     if (!L.data) await loadClients();
     const job = v.billing === "salary", won = v.stage === "won";
@@ -338,6 +339,9 @@
 
   M.tabs.clients = { show: loadClients, refresh: () => { if ($("modal").classList.contains("hidden")) loadClients(); } };
   M.openClient = openClient;
+  // Money › + Invoice, when nobody can be invoiced yet.
+  M.editClient = async (id) => { M.switchTab("clients"); return editClient((await api("GET", `/api/clients/${id}`)).client); };
+  M.newClient = async () => { M.switchTab("clients"); await loadClients(); return newClient(); };
   // Today › Waiting on a reply › Draft nudge: open the lead and start the follow-up draft.
   M.draftFollowup = async (id) => { M.switchTab("clients"); await openClient(id); run("followup"); };
 })();

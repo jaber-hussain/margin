@@ -204,6 +204,8 @@
 .tl-list > :is(.c-line, .c-empty):first-child { margin-top: var(--t-s2); }
 .tl-code { font-family: var(--t-mono); }
 textarea.code, .field textarea.code, .sheet .form textarea.code { font: var(--t-fs-meta)/18px var(--t-mono); }
+.tl-outf { display: flex; align-items: center; justify-content: space-between; gap: var(--t-s2); margin-top: var(--t-s2); }
+.tl-outf .c-hint { margin: 0; }
 .tl-out { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow-y: auto; line-height: 21px; }
 .tl-run { display: flex; align-items: center; justify-content: space-between; gap: var(--t-s2); margin-top: var(--t-s2); font-size: var(--t-fs-section); color: var(--t-text-2); }
 .tl-run label { display: flex; align-items: center; gap: var(--t-s2); }
