@@ -189,7 +189,8 @@ def summary(store: Store, c: dict, now: datetime | None = None, target_rate: flo
             elif b == "fixed" and m["status"] == "invoiced":
                 inv = store.get("invoices", m["invoice_id"]) if m["invoice_id"] else None
                 out["expected"].append({"label": f"Milestone: {m['title']}", "gross": m["amount"],
-                                        "amount": after_fee(m["amount"], fee), "when": inv["due_at"] if inv else None})
+                                        "amount": after_fee(m["amount"], fee), "when": inv["due_at"] if inv else None,
+                                        "invoice": m["invoice_id"]})
     else:  # hourly, direct
         out["effective_rate"] = after_fee(rate, fee) if rate else None
         out["headline"] = f"{now:%B}: {h_month:.1f}h" + (f" · ≈ {h_month * rate:,.0f} to invoice" if rate else "")

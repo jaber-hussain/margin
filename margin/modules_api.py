@@ -49,13 +49,18 @@ class ModulesMixin:
         clients = crm.list_clients(self.store)
         start, end = crm.period_bounds("week")
         hrs = crm.hours_by_client(self.store, start, end, [c for c in clients if c["stage"] == "won"])
+        unpaid = {r["client_id"]: r for r in self.store.q(
+            "SELECT client_id, COUNT(*) AS n, MIN(due_at) AS due_at FROM invoices WHERE status='sent' AND deleted_at IS NULL "
+            "GROUP BY client_id")}
         for c in clients:
+            c["unpaid"] = unpaid.get(c["id"])  # sent and not paid yet: how many, and the earliest due date
             c["hours_week"] = hrs.get(c["id"], {}).get("secs", 0)
             c["billing_label"] = billing.BILLING_TYPES.get(c.get("billing") or "hourly", "")
             c["is_job"] = billing.is_job(c)
         return {
             "billing_types": [[k, v] for k, v in billing.BILLING_TYPES.items()],
             "clients": clients,
+            "waiting": crm.waiting(self.store),
             "stages": [{"key": s, "label": crm.STAGE_LABEL[s]} for s in crm.STAGES],
             "sources": crm.SOURCES,
             "suggestions": self.lead_suggestions_cached(),
@@ -107,8 +112,9 @@ class ModulesMixin:
     def milestone_invoice(self, mid: int) -> dict:
         return billing.invoice_milestone(self.store, mid)
 
-    def milestone_delete(self, mid: int) -> None:
-        self.store.soft_delete("milestones", mid)
+    def milestone_delete(self, mid: int, undo: bool = False) -> None:
+        self.store.soft_delete("milestones", mid, undo)
+        self.changed()
 
     def retainer_invoice(self, cid: int) -> dict:
         try:
@@ -146,16 +152,27 @@ class ModulesMixin:
         cid = int(cid) if cid not in (None, "", "none", 0, "0") else None
         if cid is not None and not self.store.get("clients", cid):
             raise ApiError(404, "No such client")
+        words, exe = str(body.get("words", ""))[:200], str(body.get("exe", ""))[:80]
         try:
-            res = crm.assign_span(self.store, int(body["start"]), int(body["end"]), cid,
-                                  str(body.get("words", ""))[:200], str(body.get("exe", ""))[:80])
-        except (KeyError, ValueError) as e:
+            spans = [(int(a), int(b)) for a, b in body["spans"]] if "spans" in body else [(int(body["start"]), int(body["end"]))]
+            if not spans or any(b <= a for a, b in spans):
+                raise ValueError("That stretch has no length")
+            done = [crm.assign_span(self.store, a, b, cid, words if n == 0 else "", exe) for n, (a, b) in enumerate(spans)]
+        except (KeyError, TypeError, ValueError) as e:
             raise ApiError(400, str(e))
         self.changed()
-        return res
+        return {"overrides": [d["override"]["id"] for d in done], "rule": (done[0]["rule"] or {}).get("id")}
 
-    def hour_rule_delete(self, rid: int) -> None:
-        self.store.soft_delete("hour_rules", rid)
+    def activity_unassign(self, body: dict) -> None:
+        """Undo of activity_assign: takes back exactly what it saved."""
+        for oid in body.get("overrides") or []:
+            self.store.soft_delete("hour_overrides", int(oid))
+        if body.get("rule"):
+            self.store.soft_delete("hour_rules", int(body["rule"]))
+        self.changed()
+
+    def hour_rule_delete(self, rid: int, undo: bool = False) -> None:
+        self.store.soft_delete("hour_rules", rid, undo)
         self.changed()
 
     def client_add_word(self, cid: int, word: str) -> dict:
@@ -266,28 +283,53 @@ class ModulesMixin:
             sm.update(client_id=c["id"], name=c["company"] or c["name"], secs=hrs.get(c["id"], {}).get("secs", 0),
                       rate=c["rate"], match=c["match"])
             summaries.append(sm)
-        coming = sorted((dict(e, client=s["name"], currency=s["currency"]) for s in summaries for e in s["expected"]),
-                        key=lambda e: e["when"] or 9e18)
         invoices = self.store.q(
             """SELECT i.*, c.name AS client_name, c.company AS client_company FROM invoices i
-               JOIN clients c ON c.id=i.client_id WHERE i.deleted_at IS NULL ORDER BY i.issued_at DESC LIMIT 50""")
+               JOIN clients c ON c.id=i.client_id WHERE i.deleted_at IS NULL ORDER BY i.issued_at DESC LIMIT 200""")
+        coming = self._coming_in(summaries)
+        coming_by: dict[str, float] = {}
+        for e in coming:
+            coming_by[e["currency"]] = round(coming_by.get(e["currency"], 0) + e["amount"], 2)
+        earned = crm.earnings(self.store, currency=self.profile().get("currency") or "USD")
+        home = self._home_totals(coming)
         return {
             "period": period,
             "hours": sorted(({"client_id": c["id"], "name": c["company"] or c["name"], "secs": hrs.get(c["id"], {}).get("secs", 0),
                               "rate": c["rate"], "currency": c["currency"], "match": c["match"]} for c in won), key=lambda h: -h["secs"]),
-            "earnings": crm.earnings(self.store),
-            "home": self._home_totals(summaries, coming),
+            "earnings": earned,
+            "home": home,
+            "chart": self._month_chart(earned),
             "clients_money": sorted(summaries, key=lambda s: -(s["hours_month"] or 0)),
             "coming_in": coming,
-            "coming_total": round(sum(e["amount"] for e in coming), 2),
+            "coming_by": coming_by,
             "target_rate": target,
             "invoices": invoices,
             "payments": self.store.q("SELECT p.*, c.name AS client_name FROM payments p LEFT JOIN clients c ON c.id=p.client_id "
-                                     "WHERE p.deleted_at IS NULL ORDER BY p.ts DESC LIMIT 20"),
+                                     "WHERE p.deleted_at IS NULL ORDER BY p.ts DESC LIMIT 100"),
             "clients": [{"id": c["id"], "name": c["company"] or c["name"], "rate": c["rate"], "currency": c["currency"],
                          "is_job": billing.is_job(c)} for c in won],
             "profile": self.profile(),
         }
+
+    def _coming_in(self, summaries: list[dict]) -> list[dict]:
+        """Money on its way, soonest first: every unpaid invoice once, plus what is expected without one."""
+        sent = self.store.q("""SELECT i.id, i.number, i.total, i.currency, i.due_at, i.client_id, i.notes, c.name, c.company
+                               FROM invoices i JOIN clients c ON c.id=i.client_id WHERE i.deleted_at IS NULL AND i.status='sent'""")
+        ids = {i["id"] for i in sent}
+        out = [{"label": i["number"], "gross": i["total"], "amount": i["total"], "when": i["due_at"], "invoice": i["id"],
+                "client": i["company"] or i["name"], "client_id": i["client_id"], "currency": (i["currency"] or "USD").upper()}
+               for i in sent]
+        out += [dict(e, invoice=None, client=s["name"], client_id=s["client_id"], currency=s["currency"].upper())
+                for s in summaries for e in s["expected"] if e.get("invoice") not in ids]
+        return sorted(out, key=lambda e: e["when"] or 9e18)
+
+    def _month_chart(self, earned: dict) -> dict:
+        """Received by month: in the home currency when there is one (it can hold every payment), else the main one."""
+        home = self._home()
+        if not home:
+            return {"currency": earned["currency"], "months": [{"month": m["month"], "total": m["total"]} for m in earned["months"]]}
+        return {"currency": home, "months": [{"month": m["month"], "total": fx.payments_in_home(self.store, home, m["start"], m["end"])[0]}
+                                             for m in earned["months"]]}
 
     # --- home currency -----------------------------------------------------------
     def _home(self) -> str:
@@ -298,7 +340,7 @@ class ModulesMixin:
                                UNION SELECT DISTINCT UPPER(currency) FROM payments WHERE deleted_at IS NULL AND currency<>''""")
         return sorted({r["c"] for r in rows if r["c"]})
 
-    def _home_totals(self, summaries: list[dict], coming: list[dict]) -> dict | None:
+    def _home_totals(self, coming: list[dict]) -> dict | None:
         home = self._home()
         if not home:
             return None
@@ -308,16 +350,11 @@ class ModulesMixin:
         for e in coming:
             by_cur[e["currency"]] = by_cur.get(e["currency"], 0) + e["amount"]
         expected, miss2 = fx.convert(self.store, by_cur, home)
-        unpaid_rows = self.store.q("SELECT total, currency FROM invoices WHERE deleted_at IS NULL AND status='sent'")
-        unpaid_cur: dict[str, float] = {}
-        for i in unpaid_rows:
-            unpaid_cur[i["currency"] or "USD"] = unpaid_cur.get(i["currency"] or "USD", 0) + i["total"]
-        unpaid, miss3 = fx.convert(self.store, unpaid_cur, home)
         have = {r["base"]: r for r in fx.latest(self.store, home)}
         rates = [{"currency": c, **({"rate": have[c]["rate"], "day": have[c]["day"], "source": have[c]["source"]} if c in have else {})}
                  for c in self._currencies_used() if c != home]
-        return {"currency": home, "received": received, "expected": expected, "unpaid": unpaid,
-                "missing": sorted(set(miss1) | set(miss2) | set(miss3)), "rates": rates,
+        return {"currency": home, "received": received, "expected": expected,
+                "missing": sorted(set(miss1) | set(miss2)), "rates": rates,
                 "auto": bool(self.profile().get("fx_auto"))}
 
     def fx_set(self, body: dict) -> dict:

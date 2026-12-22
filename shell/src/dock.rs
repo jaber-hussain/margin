@@ -37,6 +37,8 @@ pub struct Dock {
     pub top: bool,
     pub strip: i32,
     pub open: i32,
+    /// Board open: the pad is drawn wide (WIDE_W) until it goes back.
+    pub wide: bool,
     pub mode: String,
     registered: bool,
     pub fullscreen_hidden: bool,
@@ -46,6 +48,7 @@ pub struct Dock {
 
 /// Island and drop-down card sizes (CSS px).
 const ISLAND_W: i32 = 240;
+const WIDE_W: i32 = 760; // Tasks › Board needs three columns
 const ISLAND_H: i32 = 30;
 const CARD_H: i32 = 720;
 const TUCK_H: i32 = 5;
@@ -60,7 +63,7 @@ fn h(v: isize) -> HWND {
 
 impl Dock {
     pub fn new(hwnd: isize, placement: &str, strip: i32, open: i32) -> Self {
-        Dock { hwnd, right: placement != "left", top: placement != "left" && placement != "right", strip, open, mode: "strip".into(), registered: false, fullscreen_hidden: false, fullscreen_ticks: 0, last_monitor: (0, 0, 0, 0, 0, 0) }
+        Dock { hwnd, right: placement != "left", top: placement != "left" && placement != "right", strip, open, wide: false, mode: "strip".into(), registered: false, fullscreen_hidden: false, fullscreen_ticks: 0, last_monitor: (0, 0, 0, 0, 0, 0) }
     }
 
     fn abd(&self) -> APPBARDATA {
@@ -131,6 +134,11 @@ impl Dock {
         (m.left, m.top, m.right, m.bottom, w.top, w.bottom)
     }
 
+    /// Width of the open pad: wider while the Board is open (the screen edge it reserves stays the same).
+    fn open_w(&self) -> i32 {
+        if self.wide { self.open.max(WIDE_W) } else { self.open }
+    }
+
     /// Reserve `reserve` CSS px of the screen edge and size the window `width` CSS px wide.
     fn place(&mut self, reserve: i32, width: i32) {
         let s = self.scale();
@@ -192,7 +200,7 @@ impl Dock {
         self.last_monitor = self.layout_key();
         let cx = (mon.left + mon.right) / 2;
         let (w, hgt, y) = if open {
-            let w = (self.open as f64 * s).round() as i32;
+            let w = (self.open_w() as f64 * s).round() as i32;
             let max_h = work.bottom - work.top - (16.0 * s) as i32;
             (w, ((CARD_H as f64 * s) as i32).min(max_h), work.top + (6.0 * s) as i32)
         } else {
@@ -230,8 +238,8 @@ impl Dock {
                 self.register();
                 let (reserve, width) = match mode {
                     "strip" => (self.strip, self.strip),
-                    "peek" => (self.strip, self.open),
-                    _ => (self.open, self.open),
+                    "peek" => (self.strip, self.open_w()),
+                    _ => (self.open, self.open_w()),
                 };
                 self.place(reserve, width);
                 if self.fullscreen_hidden {

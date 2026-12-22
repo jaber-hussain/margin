@@ -34,7 +34,8 @@ def client_view(store: Store, c: dict, now: int) -> dict:
     )
     last_ts = (last or {}).get("t") or c["created_at"]
     open_followup = store.one(
-        "SELECT id, remind_at FROM tasks WHERE client_id=? AND done_at IS NULL AND deleted_at IS NULL ORDER BY remind_at LIMIT 1",
+        "SELECT id, title, remind_at FROM tasks WHERE client_id=? AND done_at IS NULL AND deleted_at IS NULL "
+        "ORDER BY remind_at IS NULL, remind_at LIMIT 1",
         (c["id"],),
     )
     days = FOLLOW_AFTER.get(c["stage"])
@@ -51,6 +52,28 @@ def list_clients(store: Store) -> list[dict]:
 
 def followups(store: Store) -> list[dict]:
     return [c for c in list_clients(store) if c["needs_followup"]]
+
+
+LAST_KIND = {"message": "Messaged", "call": "Called", "proposal": "Proposal sent", "reply": "Replied"}
+
+
+def waiting(store: Store) -> list[dict]:
+    """Everyone waiting on a reply (stages with a follow-up rule), oldest contact first.
+    Each says what happened last, whether a follow-up is booked, and when a nudge is due."""
+    out = []
+    for c in list_clients(store):
+        days = FOLLOW_AFTER.get(c["stage"])
+        if not days:
+            continue
+        last = store.one("SELECT kind FROM client_events WHERE client_id=? AND kind IN ('message','call','proposal','reply') "
+                         "ORDER BY ts DESC, id DESC LIMIT 1", (c["id"],))
+        out.append({
+            "id": c["id"], "name": c["name"], "company": c["company"], "stage": c["stage_label"],
+            "last_contact": c["last_contact"], "last_kind": LAST_KIND.get((last or {}).get("kind"), c["stage_label"]),
+            "follow_days": days, "nudge_at": c["last_contact"] + days * 86400,
+            "needs_followup": c["needs_followup"], "booked": c["next_task"],
+        })
+    return sorted(out, key=lambda x: x["last_contact"])
 
 
 def add_event(store: Store, cid: int, kind: str, text: str = "", ts: int | None = None) -> dict:
@@ -342,10 +365,12 @@ def label_blocks(store: Store, blocks: list[dict], start: int, end: int) -> None
     won = [c for c in store.rows("clients") if c["stage"] == "won"]
     names = {c["id"]: c["company"] or c["name"] for c in won}
     att = Attribution(store, start, end, won)
-    pieces = []
+    meets = [(cid, a, b) for cid, a, b, _ in att.meetings if cid in att.clients]
+    busy = _merge([(a, b) for _, a, b in meets])
+    pieces = list(meets)  # a client's meeting counts for them whatever window was in front, as in the hours
     for r in store.activity_between(start, end):
         if r["kind"] == "active":
-            pieces += att.split(r, start, end)
+            pieces += [(cid, x, y) for cid, a, b in att.split(r, start, end) for x, y in _minus((a, b), busy)]
     for b in blocks:
         if b["kind"] != "active":
             continue
@@ -480,9 +505,20 @@ def delete_invoice(store: Store, inv_id: int, undo: bool = False) -> None:
         store.x("UPDATE payments SET deleted_at=? WHERE invoice_id=? AND deleted_at IS NULL", (stamp, inv_id))
 
 
-def earnings(store: Store, months: int = 6) -> dict:
+def earnings(store: Store, months: int = 6, currency: str | None = None) -> dict:
+    """What came in, month by month, and what is unpaid. With `currency` the figures are that currency only and
+    `also` holds the others ({"this_month": {"PKR": 5000}, ...}): different currencies are never added up."""
     today = date.today().replace(day=1)
-    buckets = []
+    cur = (currency or "").upper()
+
+    def split(sql: str, args: tuple = ()) -> tuple[float, dict[str, float]]:
+        by = {r["c"]: round(r["t"], 2) for r in store.q(sql + " GROUP BY c", args) if r["t"]}
+        if not cur:
+            return round(sum(by.values()), 2), {}
+        return by.pop(cur, 0), by
+
+    pay_sql = "SELECT UPPER(COALESCE(NULLIF(currency,''),'USD')) AS c, SUM({}) AS t FROM payments WHERE deleted_at IS NULL AND ts>=? AND ts<?"
+    buckets, others = [], []
     for i in range(months - 1, -1, -1):
         y, m = today.year, today.month - i
         while m <= 0:
@@ -492,16 +528,18 @@ def earnings(store: Store, months: int = 6) -> dict:
         end = (start + timedelta(days=32)).replace(day=1)
         s = int(datetime.combine(start, datetime.min.time()).astimezone().timestamp())
         e = int(datetime.combine(end, datetime.min.time()).astimezone().timestamp())
-        total = store.one("SELECT COALESCE(SUM(amount),0) AS t FROM payments WHERE deleted_at IS NULL AND ts>=? AND ts<?", (s, e))["t"]
-        buckets.append({"month": start.strftime("%b"), "total": round(total, 2)})
-    outstanding = store.one(
-        "SELECT COALESCE(SUM(total),0) AS t, COUNT(*) AS n FROM invoices WHERE deleted_at IS NULL AND status='sent'")
-    overdue = store.one(
-        "SELECT COUNT(*) AS n FROM invoices WHERE deleted_at IS NULL AND status='sent' AND due_at<?", (now_ts(),))["n"]
-    ms = int(datetime.combine(today, datetime.min.time()).astimezone().timestamp())
-    fees = store.one("SELECT COALESCE(SUM(fee),0) AS t FROM payments WHERE deleted_at IS NULL AND ts>=?", (ms,))["t"]
-    return {"fees_month": round(fees, 2), "months": buckets, "this_month": buckets[-1]["total"], "last_month": buckets[-2]["total"] if months > 1 else 0,
-            "outstanding": round(outstanding["t"], 2), "outstanding_count": outstanding["n"], "overdue": overdue}
+        total, rest = split(pay_sql.format("amount"), (s, e))
+        buckets.append({"month": start.strftime("%b"), "total": total, "start": s, "end": e})
+        others.append(rest)
+    unpaid, unpaid_rest = split("SELECT UPPER(COALESCE(NULLIF(currency,''),'USD')) AS c, SUM(total) AS t FROM invoices "
+                                "WHERE deleted_at IS NULL AND status='sent'")
+    count = store.one("SELECT COUNT(*) AS n, COALESCE(SUM(due_at<?),0) AS late FROM invoices WHERE deleted_at IS NULL AND status='sent'",
+                      (now_ts(),))
+    fees, _ = split(pay_sql.format("fee"), (buckets[-1]["start"], buckets[-1]["end"]))
+    return {"currency": cur or None, "fees_month": fees, "months": buckets, "this_month": buckets[-1]["total"],
+            "last_month": buckets[-2]["total"] if months > 1 else 0,
+            "outstanding": unpaid, "outstanding_count": count["n"], "overdue": count["late"],
+            "also": {"this_month": others[-1], "last_month": others[-2] if months > 1 else {}, "outstanding": unpaid_rest}}
 
 
 def invoice_html(inv: dict, client: dict, profile: dict) -> str:

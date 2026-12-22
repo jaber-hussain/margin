@@ -1,0 +1,179 @@
+/* ==========================================================================
+   Margin design tokens: the only place colours, type sizes, spacing and radii are defined.
+   Rules and usage: docs/DESIGN.md. Components use these variables, never raw values.
+   Dark is the default; light overrides it.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Inter";
+  src: url("../fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* surfaces */
+  --t-bg: #0e0f11;
+  --t-surface: #16181c;          /* cards, inputs */
+  --t-surface-2: #1c1f24;        /* hover, chips */
+  --t-tab-track: #16181c;        /* behind the tabs and the 2-3 way switches */
+  --t-tab-active: #262a31;
+  --t-tab-active-shadow: none;
+  --t-border: #272a30;
+  --t-divider: #1e2126;          /* list rows */
+  --t-control-border: #33373e;   /* secondary buttons */
+
+  /* text */
+  --t-text: #ecedef;
+  --t-text-2: #a3a7af;
+  --t-text-3: #80858e;           /* meta; the minimum */
+
+  /* roles: each colour has one job */
+  --t-primary: #8b93ff;          /* you, AI, primary buttons */
+  --t-on-primary: #0e0f11;
+  --t-ai-surface: #15172a;
+  --t-ai-border: #2c3160;
+  --t-ai-text: #dadcf7;
+  --t-warn: #f0b44c;             /* needs attention, waiting, over capacity */
+  --t-warn-fill: #f0b44c;
+  --t-warn-surface: #221b0f;     /* the "needs attention" card */
+  --t-warn-border: #4a3a18;
+  --t-warn-text: #f3ddb0;
+  --t-danger: #f87171;           /* overdue, late */
+  --t-danger-surface: #2a1719;   /* the late chip */
+  --t-danger-text: #fca5a5;
+  --t-success: #7ee2a0;          /* done, recording, healthy */
+  --t-success-surface: #13221a;
+
+  /* time categories */
+  --t-cat-client: #8b93ff;
+  --t-cat-coding: #38bdf8;
+  --t-cat-calls: #f59e0b;
+  --t-cat-job: #ec4899;
+  --t-cat-admin: #9ca3af;
+
+  /* labels you can put on a note: shown only when chosen */
+  --t-label-green: #6ee7a0;
+  --t-label-blue: #7aa2f7;
+  --t-label-pink: #f472b6;
+  --t-label-purple: #a78bfa;
+  --t-label-gray: #9ca3af;
+
+  /* window chrome: the undo bar's shadow, the closed island and its handle, glass */
+  --t-shadow: rgba(0, 0, 0, .45);
+  --t-island: #0b0b0d;
+  --t-island-hover: #17171b;
+  --t-island-text: #d8d8de;
+  --t-island-border: transparent;
+  --t-handle: rgba(11, 11, 13, .55);
+  --t-glass: rgb(14 14 18 / var(--glass-a));
+  --t-glass-sheet: rgb(18 18 22 / min(.97, calc(var(--glass-a) + .14)));
+  --t-glass-line: rgba(255, 255, 255, .08);
+  --t-glass-edge: rgba(255, 255, 255, .28);
+  --t-glass-shine: rgba(255, 255, 255, .04);
+  --t-glass-pane: rgba(255, 255, 255, .06);
+  --t-glass-pane-line: rgba(255, 255, 255, .11);
+  --t-glass-depth: rgba(0, 0, 0, .16);
+  --t-glass-text-2: #d0d0d9;
+  --t-glass-text-3: #c6c6d0;
+  --t-glass-danger: #ffb2b2;     /* glass is lighter or darker than bg: these stay readable at every strength */
+  --t-glass-warn: #f0b44c;
+  --t-glass-success: #7ee2a0;
+  --t-glass-primary: #b5b8ff;
+
+  /* type */
+  --t-font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --t-mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+  --t-fs-title: 20px;   --t-fw-title: 650;   /* page title */
+  --t-fs-hero: 18px;    --t-fw-hero: 600;    /* hero card title */
+  --t-fs-body: 14px;
+  --t-fs-section: 13px; --t-fw-section: 600; /* section heading */
+  --t-fs-meta: 12px;
+  --t-fs-small: 11px;                        /* badges, key hints; never smaller */
+
+  /* space (4 px grid) and shape */
+  --t-s1: 4px; --t-s2: 8px; --t-s3: 12px; --t-s4: 16px; --t-s5: 20px; --t-s6: 24px;
+  --t-pad-x: 16px;                           /* screen side padding */
+  --t-gap-section: 20px;
+  --t-r-sm: 7px;                             /* small controls */
+  --t-r-md: 10px;                            /* buttons, inputs */
+  --t-r-lg: 13px;                            /* cards */
+
+  /* motion */
+  --t-dur: 170ms;
+  --t-ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+
+  --t-bg: #f6f7f9;
+  --t-surface: #ffffff;
+  --t-surface-2: #eceef1;
+  --t-tab-track: #eceef1;
+  --t-tab-active: #ffffff;
+  --t-tab-active-shadow: 0 1px 2px rgba(16, 24, 40, .08);
+  --t-border: #e3e5e9;
+  --t-divider: #e3e5e9;
+  --t-control-border: #d5d8de;
+
+  --t-text: #15171a;
+  --t-text-2: #4b5058;
+  --t-text-3: #6b7079;
+
+  --t-primary: #4f46e5;
+  --t-on-primary: #ffffff;
+  --t-ai-surface: #eef0ff;
+  --t-ai-border: #d5d9fb;
+  --t-ai-text: #2e3170;
+  --t-warn: #b45309;
+  --t-warn-fill: #f59e0b;
+  --t-warn-surface: #fef7e8;
+  --t-warn-border: #f5dca6;
+  --t-warn-text: #5c3d0a;
+  --t-danger: #dc2626;
+  --t-danger-surface: #fdeaea;
+  --t-danger-text: #b91c1c;
+  --t-success: #157f3c;          /* brief: #15803D, one step darker to pass 4.5:1 on success-surface */
+  --t-success-surface: #e8f6ec;
+
+  --t-cat-client: #4f46e5;
+  --t-cat-coding: #38bdf8;
+  --t-cat-calls: #f59e0b;
+  --t-cat-job: #db2777;
+  --t-cat-admin: #9ca3af;
+
+  --t-label-green: #16a34a;
+  --t-label-blue: #2563eb;
+  --t-label-pink: #db2777;
+  --t-label-purple: #7c3aed;
+  --t-label-gray: #71717a;
+
+  --t-shadow: rgba(16, 24, 40, .18);
+  --t-island: rgba(250, 250, 251, .94);
+  --t-island-hover: #ffffff;
+  --t-island-text: #3f3f46;
+  --t-island-border: rgba(0, 0, 0, .09);
+  --t-handle: rgba(0, 0, 0, .28);
+  --t-glass: rgb(244 244 247 / var(--glass-a));
+  --t-glass-sheet: rgb(248 248 250 / min(.98, calc(var(--glass-a) + .14)));
+  --t-glass-line: rgba(255, 255, 255, .6);
+  --t-glass-edge: rgba(255, 255, 255, .95);
+  --t-glass-shine: rgba(255, 255, 255, .55);
+  --t-glass-pane: rgba(255, 255, 255, .52);
+  --t-glass-pane-line: rgba(255, 255, 255, .85);
+  --t-glass-depth: rgba(28, 28, 48, .07);
+  --t-glass-text-2: #42424b;
+  --t-glass-text-3: #55555f;
+  --t-glass-danger: #a51616;
+  --t-glass-warn: #853a06;
+  --t-glass-success: #11642f;
+  --t-glass-primary: #3a32bd;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-dur: 0ms; }
+}

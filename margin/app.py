@@ -17,7 +17,7 @@ from pathlib import Path
 from logging.handlers import RotatingFileHandler
 
 from . import __version__
-from . import activity, billing, brain, calendar_sync, crm, focus, gitlog, insights, meetings, recorder
+from . import activity, billing, brain, calendar_sync, crm, dayview, focus, gitlog, insights, meetings, recorder
 from .voice import URDU_OUTPUT, Voice, VoiceError, LANGUAGES as VOICE_LANGUAGES, is_urdu, vocabulary
 from . import roman
 from .modules_api import ModulesMixin
@@ -255,6 +255,8 @@ class Margin(ModulesMixin):
             "weekly": self._weekly_latest_unseen(),
             "followups": [{"id": c["id"], "name": c["name"], "company": c["company"], "stage": c["stage_label"],
                            "last_contact": c["last_contact"]} for c in crm.followups(self.store)],
+            "waiting": crm.waiting(self.store),
+            "client_names": {c["id"]: c["company"] or c["name"] for c in self.store.rows("clients")},
             "lead_suggestions": len(self.lead_suggestions_cached()),
         }
 
@@ -302,6 +304,11 @@ class Margin(ModulesMixin):
             crm.label_blocks(self.store, out["blocks"], start, end)
         except Exception as e:  # the timeline must show even if a rule is broken
             log.warning("block labels skipped: %s", e)
+        try:
+            out["view"] = dayview.day_view(self.store, start, end, now_ts())
+        except Exception as e:
+            log.warning("day view skipped: %s", e)
+            out["view"] = None
         out["meetings"] = self._day_meetings(start, end)
         out["notes_meetings"] = self.meetings_on(start, end)
         out["day"] = d.isoformat()
@@ -1165,7 +1172,7 @@ class Margin(ModulesMixin):
         rep = self._weekly_get(last)
         if rep and not rep.get("seen"):
             return {"week": rep["week"], "label": rep["label"], "summary": rep.get("summary", ""),
-                    "first": [s["items"][0] for s in rep["sections"][:2] if s["items"]]}
+                    "first": [s["items"][0] for s in rep["sections"][:2] if s["items"]], "totals": rep.get("totals")}
         return None
 
     def _maybe_weekly_report(self) -> None:

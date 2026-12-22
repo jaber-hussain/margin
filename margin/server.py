@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+
+mimetypes.add_type("font/woff2", ".woff2")  # Windows' registry often lacks it
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -82,7 +84,9 @@ def build_routes(app: "Margin") -> list[Route]:
 
     add("GET", "/api/activity", lambda body: app.activity_day(body.get("day")))
     add("POST", "/api/activity/assign", lambda body: app.activity_assign(body))
+    add("POST", "/api/activity/unassign", lambda body: app.activity_unassign(body))
     add("DELETE", r"/api/hour-rules/(\d+)", lambda body, rid: app.hour_rule_delete(int(rid)))
+    add("POST", r"/api/hour-rules/(\d+)/restore", lambda body, rid: app.hour_rule_delete(int(rid), undo=True))
     add("POST", r"/api/clients/(\d+)/match", lambda body, cid: app.client_add_word(int(cid), str(body.get("word", ""))))
     add("GET", "/api/activity/explain", lambda body: app.explain_get(body.get("day")))
     add("POST", "/api/activity/explain", lambda body: app.explain_run(body.get("day")))
@@ -118,6 +122,7 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", r"/api/milestones/(\d+)/status", lambda body, mid: app.milestone_status(int(mid), body.get("status", "")))
     add("POST", r"/api/milestones/(\d+)/invoice", lambda body, mid: app.milestone_invoice(int(mid)))
     add("DELETE", r"/api/milestones/(\d+)", lambda body, mid: app.milestone_delete(int(mid)))
+    add("POST", r"/api/milestones/(\d+)/restore", lambda body, mid: app.milestone_delete(int(mid), undo=True))
     add("POST", r"/api/clients/(\d+)/retainer-invoice", lambda body, cid: app.retainer_invoice(int(cid)))
     add("POST", r"/api/clients/(\d+)/payment", lambda body, cid: app.client_payment(int(cid), body))
     add("POST", r"/api/clients/(\d+)/salary", lambda body, cid: app.salary_received(int(cid), body))
@@ -148,6 +153,7 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", "/api/prompts", lambda body: app.prompt_create(body))
     add("PATCH", r"/api/prompts/(\d+)", lambda body, pid: app.prompt_save(int(pid), body))
     add("DELETE", r"/api/prompts/(\d+)", lambda body, pid: app.store.soft_delete("prompts", int(pid)))
+    add("POST", r"/api/prompts/(\d+)/restore", lambda body, pid: app.store.soft_delete("prompts", int(pid), undo=True))
     add("GET", r"/api/prompts/(\d+)/versions", lambda body, pid: toolkit.prompt_versions(app.store, int(pid)))
     add("POST", "/api/prompts/run", lambda body: app.prompt_run(body))
     add("GET", "/api/gpu", lambda body: app.gpu())

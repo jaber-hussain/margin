@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -27,6 +28,7 @@ def _default_data_dir() -> Path:
 
 DATA_DIR = Path(os.environ.get("MARGIN_DATA_DIR") or _default_data_dir())
 CONFIG_FILE = DATA_DIR / "config.json"
+_saving = threading.Lock()
 
 
 @dataclass
@@ -35,12 +37,12 @@ class Config:
     hotkey: str = "ctrl+alt+space"
     # Width of the pad in CSS pixels in each state.
     strip_width: int = 56
-    open_width: int = 380
+    open_width: int = 420
     side: str = "right"  # legacy; see placement
     placement: str = "top"  # "top" (island), "right" or "left" (docked strip)
     island_autohide: bool = False  # island tucks into a thin line until the mouse touches the top edge
     theme: str = "system"  # "system", "light" or "dark"
-    glass: bool = True   # frosted-glass (acrylic) window; set false if it looks wrong on your PC
+    glass: bool = False  # iOS-style see-through window (Settings); off by default: the design is solid
     glass_intensity: int = 55  # 0 = clear (see-through) .. 100 = tinted (nearly solid), like iOS
     backup_dir: str = ""  # empty = <data folder>/backups; set another drive for real safety
     backup_keep: int = 30
@@ -78,9 +80,10 @@ class Config:
 
     def save(self) -> None:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = CONFIG_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
-        tmp.replace(CONFIG_FILE)
+        with _saving:  # two settings saved at the same moment would fight over the temporary file
+            tmp = CONFIG_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+            tmp.replace(CONFIG_FILE)
 
 
 def load_config() -> Config:
@@ -94,6 +97,8 @@ def load_config() -> Config:
                     setattr(cfg, k, v)
         except (OSError, ValueError):
             pass
+    if cfg.open_width == 380:  # the width before the redesign; there was never a setting for it
+        cfg.open_width = 420
     if not cfg.ntfy_topic:
         import secrets
 

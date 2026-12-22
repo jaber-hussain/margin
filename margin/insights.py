@@ -302,6 +302,7 @@ def week_report(store: Store, monday, target_rate: float = 0, now: datetime | No
     sunday = monday + timedelta(days=6)
     label = (f"{monday:%d} – {sunday:%d %b %Y}" if monday.month == sunday.month else f"{monday:%d %b} – {sunday:%d %b %Y}")
     return {"week": monday.isoformat(), "label": label, "sections": sections,
+            "totals": {"client_secs": client_secs, "received": received},
             "has_data": bool(active or pays or done or new or moved)}
 
 

@@ -4,7 +4,6 @@
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const NOTE_COLORS = ["yellow", "green", "blue", "pink", "purple", "gray"];
   // Only touch the DOM when the markup really changed (keeps clicks and focus stable).
   const setHTML = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; return true; } return false; };
 
@@ -35,6 +34,11 @@
     h = h % 12 || 12; return `${h}:${m} ${ap}`;
   }
   function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+  /** "2026-12-17" for today plus `offset` days. */
+  function isoDay(offset) {
+    const d = new Date(); d.setDate(d.getDate() + offset);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
   function whenLabel(ts) {
     if (!ts) return "";
     const now = new Date(); const d = new Date(ts * 1000);
@@ -77,7 +81,6 @@
       if (!themeSynced) { themeSynced = true; applyTheme(S.settings.theme || themePref, false); }
       else if (themePref === "system" && document.documentElement.dataset.theme !== (darkMQ.matches ? "dark" : "light")) applyTheme("system", false);
       render(force);
-      if (tab === "day") loadDay();
       const mod = window.M && M.tabs[tab];
       if (mod && mod.refresh) mod.refresh();
     } catch (e) {
@@ -94,8 +97,6 @@
     renderIsland();
     renderAlerts();
     renderAISetup();
-    renderBrief();
-    renderWeekly();
     renderFocus();
     renderVoiceSettings();
     renderMeetingBar();
@@ -112,8 +113,7 @@
   // ---------------------------------------------------------------- strip
   function renderClock() {
     const now = new Date();
-    $("h-day").textContent = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-    $("h-time").textContent = clock(now);
+    $("h-day").textContent = `${now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })} · ${clock(now)}`;
     let h = now.getHours() % 12 || 12;
     $("s-clock").innerHTML = `${h}:${pad2(now.getMinutes())}<small>${now.toLocaleDateString(undefined, { weekday: "short" })} ${now.getDate()}</small>`;
   }
@@ -146,48 +146,34 @@
   }
 
   // --------------------------------------------------------------- alerts
+  let missedAll = false;
   function renderAlerts() {
-    const live = S.alerts.filter((a) => !a.missed);
-    const missed = S.alerts.filter((a) => a.missed);
-    const card = (a) => `
-      <div class="alert-card ${a.missed ? "missed" : ""}" data-alert="${a.id}" data-task="${a.task_id}">
-        <div class="t">${esc(a.title)}</div>
-        <div class="m">${a.missed ? "Was due " : "Due "}${esc(whenLabel(a.due_at))}${a.repeat ? " · routine" : ""}</div>
-        <div class="acts">
-          <button class="small primary" data-act="done">Done</button>
-          <button class="small" data-act="snooze" data-min="10">10 min</button>
-          <button class="small" data-act="snooze" data-min="60">1 hour</button>
-          <button class="small" data-act="snooze" data-min="tomorrow">Tomorrow</button>
-          <button class="small ghost" data-act="ack">Dismiss</button>
-        </div>
+    const live = S.alerts.filter((a) => !a.missed), missed = S.alerts.filter((a) => a.missed);
+    const btn = (label, attrs, kind = "secondary") => C.button(label, { kind, size: 28, attrs });
+    const card = (a) => `<div class="c-warn al ${a.missed ? "missed" : ""}" data-alert="${a.id}" data-task="${a.task_id}">
+        <b>${esc(a.title)}</b>
+        <p>${a.missed ? `<span class="late">Was due ${esc(whenLabel(a.due_at))}</span>` : `Due ${esc(whenLabel(a.due_at))}`}${a.repeat ? " · repeats" : ""}</p>
+        <div class="c-acts">${btn("Done", 'data-act="done"', a.missed ? "secondary" : "strong")}${btn("10 min", 'data-act="snooze" data-min="10" aria-label="Remind me in 10 minutes"')}${btn("1 hour", 'data-act="snooze" data-min="60" aria-label="Remind me in 1 hour"')}${btn("Tomorrow", 'data-act="snooze" data-min="tomorrow" aria-label="Remind me tomorrow at 9"')}${btn("Dismiss", 'data-act="ack"', "ghost")}</div>
       </div>`;
-    let html = "";
-    if (live.length) html += `<div class="alert-group"><h4><span style="display:flex;gap:6px;align-items:center;color:var(--accent)">${ic("bell", "sm")}Ringing now</span></h4>${live.map(card).join("")}</div>`;
-    if (missed.length) html += `<div class="alert-group"><h4>While you were away <button data-act="ack-all">Clear all</button></h4>${missed.map(card).join("")}</div>`;
-    setHTML($("alerts"), html);
+    const some = missedAll ? missed : missed.slice(0, 2);
+    setHTML($("alerts"), (live.length ? C.sectionHeader("Ringing now", { count: live.length > 1 ? live.length : null }) + live.map(card).join("") : "")
+      + (missed.length ? C.sectionHeader("While you were away", { count: missed.length, rightHTML: '<button type="button" class="c-link" data-act="ack-all">Dismiss all</button>' }) + some.map(card).join("")
+        + (missed.length > 2 ? `<button type="button" class="c-link al-more" data-act="missed-all">${missedAll ? "Show fewer" : `Show all ${missed.length}`}</button>` : "") : ""));
   }
 
   // ------------------------------------------------------- local AI setup
-  function aiSetupHTML(compact) {
-    const st = S.ai_setup || {};
-    if (st.running) {
-      const pct = st.progress != null ? Math.round(st.progress * 100) : null;
-      return `<div class="muted tiny">${esc(st.step)}${pct != null ? ` · ${pct}%` : ""}</div>
-        <div class="progress"><i style="width:${pct != null ? pct : 8}%"></i></div>`;
-    }
-    if (st.error) return `<div class="tiny" style="color:var(--red)">${esc(st.error)}</div><button class="small" data-aisetup="go">Try again</button>`;
-    return `${compact ? "" : '<p class="muted tiny">Installs Ollama (free) and a model that fits your GPU. Several GB, one time. Everything then runs on this PC.</p>'}
-      <div class="row gap"><button class="small primary" data-aisetup="go">${ic("sparkles")}Set up local AI</button>${compact ? '<button class="small ghost" data-aisetup="later">Not now</button>' : ""}</div>`;
-  }
+  const aiSetup = () => {
+    const st = S.ai_setup || {}, pct = st.progress != null ? Math.round(st.progress * 100) : null;
+    if (st.running) return { text: `${esc(st.step)}${pct != null ? ` · ${pct}%` : ""}`, acts: "", bar: `<div class="c-prog"><i style="width:${pct != null ? pct : 8}%"></i></div>` };
+    return { text: st.error ? `<span class="late">${esc(st.error)}</span>` : "", bar: "", acts: C.button(st.error ? "Try again" : "Set up local AI", { kind: "primary", size: 32, attrs: 'data-aisetup="go"' }) };
+  };
   function renderAISetup() {
-    const ai = S.ai || {};
-    const st = S.ai_setup || {};
-    const need = ai.enabled && !ai.available;
+    const ai = S.ai || {}, st = S.ai_setup || {};
+    const need = ai.enabled && !ai.available, x = aiSetup();
     const hidden = localStorage.getItem("margin-ai-setup-later") === "1" && !st.running && !st.error;
-    setHTML($("aisetup"), need && !hidden ? `<div class="setup-card"><div class="h">${ic("sparkles")}Turn on the local AI</div>
-      <div class="muted tiny" style="margin-bottom:8px">It reads what you type, explains your day, writes briefs and proposals. Private, on your own GPU.</div>${aiSetupHTML(true)}</div>` : "");
-    const box = $("st-ai-setup");
-    if (box) setHTML(box, need || st.running ? aiSetupHTML(false) : "");
+    const about = "It reads what you type, explains your day and writes briefs and proposals, privately, on your own GPU.";
+    setHTML($("aisetup"), need && !hidden ? C.aiSuggestion({ textHTML: `<b>Turn on the local AI.</b> ${x.text || about}${x.bar}`, actionsHTML: x.acts + (st.running ? "" : C.button("Not now", { attrs: 'data-aisetup="later"' })) }) : "");
+    setHTML($("st-ai-setup"), need || st.running ? `<div class="c-card"><p class="st-p">${x.text || "Installs Ollama (free) and a model that fits your GPU. Several GB, one time."}</p>${x.bar}${x.acts}</div>` : "");
   }
   document.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-aisetup]"); if (!b) return;
@@ -195,19 +181,7 @@
     try { S.ai_setup = await api("POST", "/api/ai/setup"); renderAISetup(); } catch (err) { toastMsg(err.message); }
   });
 
-  // ---------------------------------------------------------------- brief
   let briefBusy = false;
-  function renderBrief() {
-    const b = S.brief;
-    let html = "";
-    if (b && !b.dismissed) {
-      html = `<div class="brief"><div class="h">${ic("sun")}<span>${esc(b.headline)}</span></div><ul>${b.bullets.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
-        <div class="row gap"><button class="small primary" data-brief="dismiss">Got it</button><button class="small ghost" data-brief="make">Refresh</button></div></div>`;
-    } else if (!b && aiOn() && new Date().getHours() >= 5) {
-      html = `<div class="brief-make"><button class="small" data-brief="make">${briefBusy ? '<span class="spin"></span>Writing your brief…' : ic("sun") + " Make my morning brief"}</button></div>`;
-    }
-    setHTML($("brief"), html);
-  }
   // ------------------------------------------------------------------ voice
   let voiceBusy = false, voicePoll = null;
   async function voiceToggle(on, fromKey) {
@@ -234,16 +208,14 @@
     clearInterval(meetTimer);
     const m = S.voice && S.voice.meeting;
     if (!m) return setHTML($("meeting-bar"), "");
-    setHTML($("meeting-bar"), `<div class="focus-card rec"><div class="row" style="gap:8px;align-items:center"><span class="rec-dot"></span>
-      <span class="ft">Recording${m.title ? ": " + esc(m.title) : " a call"}</span><b id="meet-t" class="fl"></b>
-      <button class="small primary" data-meet="stop">Stop and make notes</button></div>
-      <div class="muted tiny">Recording your mic and the PC's sound. Let the others know you're taking notes.</div></div>`);
+    setHTML($("meeting-bar"), C.liveCard({ rec: true, title: m.title ? `Recording ${m.title}` : "Recording a call", rightHTML: '<span class="c-live-time" id="meet-t"></span>',
+      bodyHTML: `<p>Your mic and the PC's sound. Tell the others you're taking notes.</p><div class="c-acts">${C.button("Stop and make notes", { kind: "primary", size: 32, attrs: 'data-meet="stop"' })}</div>` }));
     const draw = () => { const t = Math.max(0, Date.now() / 1000 - m.start); const el = $("meet-t"); if (el) el.textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`; };
     draw(); meetTimer = setInterval(draw, 1000);
   }
   $("meeting-bar").addEventListener("click", async (e) => {
     if (!e.target.closest('[data-meet="stop"]')) return;
-    try { await api("POST", "/api/meeting/stop"); toastMsg("Making the notes… they'll appear in Your day"); } catch (err) { toastMsg(err.message); }
+    try { await api("POST", "/api/meeting/stop"); toastMsg("Making the notes… they'll appear in Time"); } catch (err) { toastMsg(err.message); }
     refresh(true);
   });
 
@@ -255,16 +227,16 @@
     let html = "";
     if (v.state === "downloading" || v.state === "starting" || v.state === "unpacking") {
       const pct = v.total_mb ? Math.round((v.done_mb / v.total_mb) * 100) : 0;
-      html = `<p class="muted tiny"><span class="spin"></span>${v.state === "unpacking" ? "Unpacking" : "Downloading"} ${esc(v.label || "")}${v.total_mb ? ` · ${v.done_mb} of ${v.total_mb} MB (${pct}%)` : ""}</p>`;
+      html = `<p class="st-now" role="status"><span class="spin"></span>${v.state === "unpacking" ? "Unpacking" : "Downloading"} ${esc(v.label || "")}${v.total_mb ? ` · ${v.done_mb} of ${v.total_mb} MB` : ""}</p><div class="c-prog"><i style="width:${pct}%"></i></div>`;
       if (!voicePoll) voicePoll = setInterval(async () => { S.voice = await api("GET", "/api/voice"); renderVoiceSettings(); }, 2000);
     } else {
       clearInterval(voicePoll); voicePoll = null;
-      if (v.ready) html = `<p class="muted tiny">Ready · ${v.build === "cpu" ? "CPU" : "GPU"} build · ${esc(v.model_label || "")}</p>`
-        + (v.model === "fast" && v.build !== "cpu" ? `<div class="row gap"><button class="small primary" data-voice="upgrade">Use the more accurate model (1.1 GB)</button></div>
-          <p class="muted tiny">The fast model mishears accents and short phrases more often. The accurate one runs well on your NVIDIA card.</p>` : "");
-      else html = `${v.state === "error" ? `<p class="warn tiny">Setup stopped: ${esc(v.error || "")}</p>` : ""}
-        <div class="row gap"><button class="small primary" data-voice="gpu">Set up on the GPU (1.2 GB download)</button><button class="small" data-voice="cpu">CPU only (560 MB)</button></div>
-        <p class="muted tiny">The GPU version is much faster on your NVIDIA card. Downloads come from the official whisper.cpp releases.</p>`;
+      const vb = (label, kind, attrs) => C.button(label, { kind, attrs });
+      if (v.ready) html = `<p class="st-now">Ready · runs on the ${v.build === "cpu" ? "processor" : "GPU"} · ${esc(v.model_label || "")}</p>`
+        + (v.model === "fast" && v.build !== "cpu" ? `<div class="c-card"><p class="st-p">This fast model mishears accents and short phrases more often. The accurate one runs well on your NVIDIA card.</p>${vb("Get the accurate model (1.1 GB)", "primary", 'data-voice="upgrade"')}</div>` : "");
+      else html = `${v.state === "error" ? `<div class="c-warn"><b>Setup stopped</b><p>${esc(v.error || "")}</p></div>` : ""}
+        <div class="c-acts">${vb("Set up on the GPU (1.2 GB)", "primary", 'data-voice="gpu"')}${vb("Processor only (560 MB)", "secondary", 'data-voice="cpu"')}</div>
+        <p class="c-hint">The GPU is much faster. Downloads come from the official whisper.cpp releases.</p>`;
     }
     setHTML($("st-voice-setup"), html);
     if ($("st-voice-lang").options.length !== (v.languages || []).length)
@@ -282,12 +254,10 @@
   $("b-voice-last").addEventListener("click", async () => {
     const r = await api("GET", "/api/voice/last");
     $("st-voice-last").innerHTML = r.audio
-      ? `<audio controls src="${r.audio}" style="width:100%;margin-top:6px"></audio><p class="muted tiny">Understood as: <b>${esc(r.text || "(nothing)")}</b> · ${esc(ago(r.at))}</p>
-         ${r.mic_level ? `<p class="tiny ${r.mic_quiet ? "warn" : "muted"}">Microphone level: ${Math.round(r.mic_level * 100)}%${r.mic_quiet
-           ? " (too quiet). Windows Settings → System → Sound → your microphone → raise Input volume to 80–100%, and speak a hand's width from the mic. A quiet mic is the most common reason words come out wrong."
-           : " (good)."}</p>` : ""}
-         <p class="muted tiny">Short phrases with no context (like "mic check 1 2 3") are the hardest; normal sentences ("remind me to call Ahmed tomorrow at 5") come out much better. Setting the language to English helps if you speak English.</p>`
-      : `<p class="muted tiny">No clip yet. Hold Ctrl+Alt+R, or press the mic in the capture box, and say something.</p>`;
+      ? `<audio controls src="${r.audio}"></audio><p class="st-now">Understood as “${esc(r.text || "nothing")}” · ${esc(ago(r.at))}</p>
+         ${!r.mic_level ? "" : r.mic_quiet ? `<div class="c-warn"><b>Your microphone is too quiet (${Math.round(r.mic_level * 100)}%)</b><p>That's the most common reason words come out wrong. In Windows Settings › System › Sound › your microphone, raise Input volume to 80–100%, and speak a hand's width from it.</p></div>` : `<p class="c-hint">Microphone level is good (${Math.round(r.mic_level * 100)}%).</p>`}
+         <p class="c-hint">Short phrases like “mic check 1 2 3” are the hardest. Whole sentences come out much better, and so does choosing English if you speak English.</p>`
+      : C.empty("No clip yet.", "Hold Ctrl+Alt+R, or press the mic in the capture box, and say something.");
   });
   $("st-voice-lang").addEventListener("change", (e) => api("POST", "/api/settings", { voice_language: e.target.value }).then(() => refresh()));
   $("st-voice-urdu").addEventListener("change", (e) => api("POST", "/api/settings", { voice_urdu: e.target.value }).then(() => refresh()));
@@ -304,13 +274,12 @@
         const bar = $("focus-bar"); if (bar) bar.style.width = `${100 - (left / (f.minutes * 60)) * 100}%`;
         if (left <= 0) { clearInterval(focusTimer); setTimeout(() => refresh(true), 6000); }
       };
-      setHTML($("focus"), `<div class="focus-card"><div class="row" style="gap:8px;align-items:center">${ic("target")}<span class="ft">${esc(f.title)}</span>
-        <b id="focus-left" class="fl"></b><button class="small ghost" data-focus="stop">Stop</button></div><div class="ftrack"><i id="focus-bar"></i></div></div>`);
+      setHTML($("focus"), C.liveCard({ icon: "target", title: f.title, rightHTML: `<span class="c-live-time" id="focus-left"></span>${C.button("Stop", { kind: "ghost", size: 28, attrs: 'data-focus="stop"' })}`, bodyHTML: '<div class="c-prog"><i id="focus-bar"></i></div>' }));
       draw(); focusTimer = setInterval(draw, 1000);
     } else if (last && focusSeen !== last.id) {
       const m = (x) => Math.round((x || 0) / 60);
-      setHTML($("focus"), `<div class="focus-card done"><div class="row" style="gap:8px;align-items:center">${ic("target")}<span class="ft">Focus done: ${esc(last.title)}</span>
-        <button class="small ghost" data-focus="ok">OK</button></div><div class="muted tiny"><b>${m(last.focused_secs)} min</b> focused · <b>${m(last.drifted_secs)} min</b> drifted${last.away_secs >= 60 ? ` · ${m(last.away_secs)} min away` : ""}${last.nudges ? ` · ${last.nudges} nudge${last.nudges === 1 ? "" : "s"}` : ""}</div></div>`);
+      setHTML($("focus"), C.liveCard({ plain: true, icon: "target", title: `Focus done: ${last.title}`, rightHTML: C.button("OK", { size: 28, attrs: 'data-focus="ok"' }),
+        bodyHTML: `<p>${m(last.focused_secs)} min focused · ${m(last.drifted_secs)} min drifted${last.away_secs >= 60 ? ` · ${m(last.away_secs)} min away` : ""}${last.nudges ? ` · ${last.nudges} nudge${last.nudges === 1 ? "" : "s"}` : ""}</p>` }));
     } else setHTML($("focus"), "");
   }
   $("focus").addEventListener("click", async (e) => {
@@ -328,32 +297,11 @@
     refresh(true);
   }
 
-  // A new weekly report (Monday): a card until you've seen it.
-  function renderWeekly() {
-    const w = S.weekly;
-    setHTML($("weekly"), w ? `<div class="brief weekly"><div class="h">${ic("wallet")}<span>Your week, ${esc(w.label)}</span></div>
-      ${w.summary ? `<p>${esc(w.summary)}</p>` : `<ul>${w.first.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`}
-      <div class="row gap"><button class="small primary" data-weekly="open">Open report</button><button class="small ghost" data-weekly="seen">Got it</button></div></div>` : "");
-  }
-  $("weekly").addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-weekly]"); if (!b || !S.weekly) return;
-    const wk = S.weekly.week;
-    if (b.dataset.weekly === "open") M.openWeekly(wk);
-    await api("POST", `/api/weekly/${wk}/seen`); refresh(true);
-  });
-
-  $("brief").addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-brief]"); if (!b || briefBusy) return;
-    if (b.dataset.brief === "dismiss") { await api("POST", "/api/brief/dismiss"); return refresh(true); }
-    briefBusy = true; S.brief = null; renderBrief();
-    try { await api("POST", "/api/brief"); } catch (err) { toastMsg(err.message); }
-    briefBusy = false; refresh(true);
-  });
-
   $("alerts").addEventListener("click", async (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.act === "ack-all") { await api("POST", "/api/alerts/ack_all"); return refresh(true); }
-    const c = b.closest(".alert-card"); const aid = c.dataset.alert; const tid = c.dataset.task;
+    if (b.dataset.act === "missed-all") { missedAll = !missedAll; return renderAlerts(); }
+    const c = b.closest(".al"); const aid = c.dataset.alert; const tid = c.dataset.task;
     if (b.dataset.act === "done") await api("POST", `/api/tasks/${tid}/done`, { done: true });
     if (b.dataset.act === "ack") await api("POST", `/api/alerts/${aid}/ack`);
     if (b.dataset.act === "snooze") {
@@ -370,161 +318,338 @@
     const nudge = (S.followups || []).length + (S.lead_suggestions || 0);
     const badge = document.querySelector('[data-tab="clients"] .badge');
     badge.textContent = nudge || ""; badge.classList.toggle("hidden", !nudge);
+    badge.closest("button").setAttribute("aria-label", nudge ? `Clients, ${nudge} waiting on you` : "Clients");
     renderToday(open);
     renderTasks(open);
     renderNotes();
   }
 
-  function taskHTML(t) {
-    const now = Date.now() / 1000;
-    const meta = [];
-    if (t.due_at) {
-      const cls = !t.done_at && t.due_at < now ? "late" : t.due_at - now < 3600 ? "soon" : "";
-      meta.push(`<span class="${cls}">${ic(t.remind_at ? "bell" : "calendar", "sm")}${esc(whenLabel(t.due_at))}</span>`);
-    }
-    if (t.repeat_label) meta.push(`<span>${ic("repeat", "sm")}${esc(t.repeat_label)}</span>`);
-    if (t.phone_seq && t.phone_for && t.phone_for > now && !t.done_at) meta.push(`<span title="Scheduled on your phone">${ic("phone", "sm")}</span>`);
-    return `
-      <div class="task ${t.done_at ? "done" : ""}" data-id="${t.id}">
-        <button class="check" data-act="toggle" title="${t.repeat ? "Done for now" : "Done"}">${ic("check")}</button>
-        <div class="body">
-          <div class="title" data-act="title">${esc(t.title)}</div>
-          ${meta.length ? `<div class="meta">${meta.join("")}</div>` : ""}
-        </div>
-        <div class="tools">
-          ${t.done_at ? "" : `<button data-act="focus" title="Focus on this">${ic("play")}</button>`}
-          <button data-act="when" title="Set time / reminder">${ic("bell")}</button>
-          <button data-act="delete" title="Delete">${ic("trash")}</button>
-        </div>
-      </div>`;
+
+
+  // ---------------------------------------------------------------- Today
+  // Do this first → AI strip → Today (capacity) → Waiting on a reply → Coming up → N done today.
+  let todayUI = { comingAll: false, doneOpen: false };
+  const mins = (m) => { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h}h ${r}m` : `${h}h`) : `${r}m`; };
+  const hm = (str, base) => { const [h, m] = String(str || "18:00").split(":").map(Number); const d = new Date(base); d.setHours(h || 0, m || 0, 0, 0); return d.getTime() / 1000; };
+  function relIn(ts) {
+    const m = Math.round((ts - Date.now() / 1000) / 60);
+    return m < 60 ? `in ${Math.max(1, m)} min` : `in ${Math.round(m / 60)} h`;
+  }
+  function overdueBy(ts) {
+    const s = Date.now() / 1000 - ts;
+    const d = Math.round((dayStart(new Date()) - dayStart(new Date(ts * 1000))) / 86400000);
+    return d >= 1 ? `${d} day${d === 1 ? "" : "s"}` : s >= 3600 ? `${Math.floor(s / 3600)}h` : `${Math.max(1, Math.round(s / 60))} min`;
+  }
+  const clientOf = (t) => (t.client_id && S.client_names && S.client_names[t.client_id]) || "";
+  function money(received) {
+    return Object.entries(received || {}).filter(([, v]) => v).map(([c, v]) => (c === "USD" ? "$" : c + " ") + Math.round(v).toLocaleString()).join(" + ");
   }
 
-  function group(title, items, cls = "") {
-    if (!items.length) return "";
-    return `<div class="group"><h4 class="${cls}">${title}</h4>${items.map(taskHTML).join("")}</div>`;
+  /** Someone you're talking to (crm.py › waiting): what happened last, how long ago, and the one next thing.
+      With `lead` (Clients) it starts with the stage as a chip and ends with the deal value. */
+  function waitingRow(c, { nudgeAttrs, lead = null }) {
+    const now = Date.now() / 1000, days = Math.floor((now - c.last_contact) / 86400);
+    const mine = c.last_kind === "Replied";  // they wrote last, so it's your turn
+    const age = days < 1 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+    const ageCls = days >= c.follow_days * 2 ? "late" : c.needs_followup ? "warn" : "";
+    let meta = lead ? `${C.chip(lead.stage)}<span class="${ageCls}">${mine && lead.stage !== "Replied" ? "Replied " + age : age[0].toUpperCase() + age.slice(1)}</span>`
+      : `<span class="${ageCls}">${esc(mine ? "They replied" : c.last_kind)} ${age}</span>`;
+    if (lead && lead.value) meta += `<span class="sep">·</span><span>${esc(lead.value)}</span>`;
+    let right;
+    if (c.booked && c.booked.remind_at) {
+      right = `${/call/i.test(c.booked.title || "") ? "Call booked" : "Follow-up set"}<br>${esc(whenLabel(c.booked.remind_at))}`;
+    } else if (c.needs_followup || c.nudge_at < now) {
+      right = C.button(mine ? "Reply" : aiOn() ? "Draft nudge" : "Follow up", { size: 32, attrs: nudgeAttrs });
+    } else {
+      const d = new Date(c.nudge_at * 1000);
+      right = `${mine ? "Reply by" : "Nudge"} ${isoDay(1) === `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` ? "tomorrow" : d.toLocaleDateString(undefined, { weekday: "short" })}`;
+    }
+    return C.personRow({ id: c.id, name: c.name, company: c.company, metaHTML: meta, tone: c.needs_followup ? "warn" : "", rightHTML: right });
+  }
+
+  function todayMeta(t) {
+    const now = Date.now() / 1000, parts = [];
+    if (t.due_at && t.due_at < now && !t.repeat) parts.push(`<span class="late">Overdue · ${overdueBy(t.due_at)}</span>`);
+    else if (t.doing) parts.push(`<span class="doing">In progress</span>`);
+    if (t.due_at && t.due_at >= now) parts.push(`<span>${esc(clock(new Date(t.due_at * 1000)))}</span><span class="sep">·</span><span>${relIn(t.due_at)}</span>`);
+    if (t.repeat_label) parts.push(`<span>${ic("repeat")} ${esc(t.repeat_label)}</span>`);
+    parts.push(t.estimate_min ? `<span>${mins(t.estimate_min)}</span>` : `<span>No estimate</span><span class="sep">·</span><button type="button" class="c-link" data-today="estimate" data-id="${t.id}">set one</button>`);
+    return parts.join(`<span class="sep">·</span>`).replace(/<span class="sep">·<\/span><span class="sep">·<\/span>/g, `<span class="sep">·</span>`);
+  }
+
+  function aiStripHTML() {
+    const b = S.brief && !S.brief.dismissed ? S.brief : null, w = S.weekly;
+    let sub = "";
+    if (w) {
+      const t = w.totals, got = t && money(t.received);
+      sub = t ? `Last week: <b>${esc(mins(t.client_secs / 60))}</b> client work${got ? ` · <b>${esc(got)}</b> in` : ""}. ` : "Last week's report is ready. ";
+      sub += `<button type="button" class="c-link" data-weekly="open">Report →</button>`;
+    }
+    if (briefBusy) return C.aiStrip({ textHTML: `<span class="spin"></span>Writing your brief on your GPU…`, subHTML: sub });
+    if (b) return C.aiStrip({ textHTML: esc(b.headline), subHTML: sub, dismissAttrs: `data-brief="dismiss"` });
+    if (w) return C.aiStrip({ textHTML: `Your week, ${esc(w.label)}.`, subHTML: sub, dismissAttrs: `data-weekly="seen"` });
+    if (!S.brief && aiOn() && new Date().getHours() >= 5) {
+      return C.aiStrip({ textHTML: `No brief yet today. <button type="button" class="c-link" data-brief="make">Write my brief</button>` });
+    }
+    return "";
   }
 
   function renderToday(open) {
     const now = Date.now() / 1000;
-    const endToday = dayStart(new Date()).getTime() / 1000 + 86400;
-    const overdue = open.filter((t) => t.due_at && t.due_at < now && !t.repeat);
-    const today = open.filter((t) => t.due_at && t.due_at >= now && t.due_at < endToday);
-    const soon = open.filter((t) => t.due_at && t.due_at >= endToday && t.due_at < endToday + 6 * 86400);
-    const doneToday = S.tasks.filter((t) => t.done_at && t.done_at >= endToday - 86400);
-    let html = group("Overdue", overdue, "red") + group("Today", today) + group("Next 7 days", soon);
-    if ((S.followups || []).length) {
-      html = `<div class="group"><h4>Follow up · no reply yet</h4>${S.followups.map((c) => `
-        <div class="card" data-open-client="${c.id}"><div class="t"><span>${esc(c.name)}${c.company ? ` · <span class="muted">${esc(c.company)}</span>` : ""}</span><span class="stage-chip">${esc(c.stage)}</span></div>
-        <div class="m"><span class="warn">last contact ${esc(ago(c.last_contact))}</span></div></div>`).join("")}</div>` + html;
+    const sod = dayStart(new Date()).getTime() / 1000, eod = sod + 86400, todayIso = isoDay(0);
+    const byDue = (a, b) => a.due_at - b.due_at;
+    const overdue = open.filter((t) => t.due_at && t.due_at < now && !t.repeat).sort(byDue);
+    const timed = open.filter((t) => t.due_at && t.due_at >= now && t.due_at < eod).sort(byDue);
+    const doing = open.filter((t) => t.doing && !(t.due_at && t.due_at >= eod));
+    const planned = open.filter((t) => t.planned_day === todayIso && !(t.due_at && t.due_at >= eod)).sort((a, b) => a.plan_order - b.plan_order);
+    const hero = overdue[0] || timed[0] || doing[0] || planned[0] || null;
+    const seen = new Set(hero ? [hero.id] : []);
+    const list = [...overdue, ...timed, ...doing, ...planned].filter((t) => !seen.has(t.id) && seen.add(t.id));
+
+    let html = "";
+    // 1. Do this first
+    if (hero) {
+      const late = hero.due_at && hero.due_at < now && !hero.repeat;
+      const status = late ? `Overdue · ${overdueBy(hero.due_at)}` : hero.due_at && hero.due_at < eod ? `${clock(new Date(hero.due_at * 1000))} · ${relIn(hero.due_at)}` : hero.doing ? "In progress" : "Planned today";
+      const desc = [late ? `Was due ${whenLabel(hero.due_at).replace(/^(Yesterday|Today|Tomorrow)/, (w) => w.toLowerCase())}.` : "", clientOf(hero) ? `For ${clientOf(hero)}.` : "", (hero.notes || "").split("\n")[0]].filter(Boolean).join(" ");
+      const est = hero.estimate_min || 25;
+      html += C.heroCard({
+        id: hero.id, title: hero.title, desc, statusHTML: esc(status), statusCls: late ? "late" : hero.doing ? "doing" : "",
+        actionsHTML: C.button(`Start · ${est} min`, { kind: "primary", size: 38, icon: "play", attrs: `data-today="start" data-id="${hero.id}"` })
+          + C.button("Mark done", { size: 38, attrs: `data-today="done" data-id="${hero.id}"` })
+          + C.button("Tomorrow", { kind: "ghost", size: 38, attrs: `data-today="tomorrow" data-id="${hero.id}"` }),
+      });
     }
-    const pinned = S.notes.filter((n) => n.pinned);
-    if (pinned.length) html += `<div class="group"><h4>Pinned notes</h4><div class="notes">${pinned.map(noteHTML).join("")}</div></div>`;
-    if (doneToday.length) html += group(`Done today · ${doneToday.length}`, doneToday);
-    if (!overdue.length && !today.length && !soon.length && !pinned.length) {
-      html = `<div class="empty"><b>Nothing scheduled.</b>Type in the box above, like<br><code>send proposal to Sara tomorrow 11am</code></div>` + html;
+    // 2. AI strip
+    html += aiStripHTML();
+
+    // 3. Today, with capacity
+    const work = S.settings || {};
+    const end = hm(work.work_end, new Date()), start = hm(work.work_start || "09:00", new Date());
+    const left = Math.max(0, (end - Math.max(now, start)) / 60);
+    const plannedMin = [hero, ...list].filter(Boolean).reduce((a, t) => a + (t.estimate_min || 0), 0);
+    if (hero || list.length) {
+      const over = plannedMin - left;
+      const right = left <= 0 ? "Work day is over" : over > 0 ? `${mins(over)} over plan` : plannedMin ? `${mins(-over)} free` : "";
+      html += C.sectionHeader("Today", { count: list.length, rightHTML: esc(right), rightCls: over > 0 && left > 0 ? "warn" : "" });
+      if (left > 0 || plannedMin) {
+        html += C.capacityBar(plannedMin, left) + `<div class="c-cap-legend"><span>${plannedMin ? mins(plannedMin) + " planned" : "Nothing estimated yet"}</span><span>${left > 0 ? `${mins(left)} left · ends ${esc(work.work_end || "18:00")}` : `ended ${esc(work.work_end || "18:00")}`}</span></div>`;
+      }
+      html += list.length ? `<div class="c-list">${list.map((t) => C.taskRow({ id: t.id, title: t.title, metaHTML: todayMeta(t), chipText: clientOf(t) })).join("")}</div>`
+        : `<p class="c-empty-line">Only the task above today.</p>`;
+    } else {
+      html += C.sectionHeader("Today") + `<div class="c-empty"><b>Nothing planned for today.</b><span>Capture a task above, or plan the day in Tasks.</span>${C.button("Plan my day", { size: 32, attrs: `data-today="plan"` })}</div>`;
     }
-    if (setHTML($("v-today"), html)) autosize($("v-today"));
+
+    // 4. Waiting on a reply
+    const waiting = S.waiting || [];
+    if (waiting.length) {
+      html += C.sectionHeader("Waiting on a reply", { count: waiting.length });
+      html += `<div class="c-list">${waiting.map((c) => waitingRow(c, { nudgeAttrs: `data-today="nudge" data-id="${c.id}"` })).join("")}</div>`;
+    }
+
+    // 5. Coming up (the next 7 days)
+    const booked = new Set(waiting.filter((c) => c.booked).map((c) => c.booked.id));  // already shown as "Call booked"
+    const soon = open.filter((t) => t.due_at && t.due_at >= eod && t.due_at < eod + 7 * 86400 && !seen.has(t.id) && !booked.has(t.id)).sort(byDue);
+    if (soon.length) {
+      const shown = todayUI.comingAll ? soon : soon.slice(0, 2);
+      html += C.sectionHeader("Coming up", { count: soon.length });
+      html += `<div class="c-list">${shown.map((t) => {
+        const d = new Date(t.due_at * 1000);
+        return `<div class="task c-row c-soon" data-id="${t.id}"><div class="body"><div class="title" data-act="title">${esc(t.title)}${t.repeat_label ? ` <span class="c-rep">${ic("repeat")} ${esc(t.repeat_label)}</span>` : ""}</div></div>
+          <span class="c-when">${esc(d.toLocaleDateString(undefined, { weekday: "short" }))} ${esc(clock(d))}</span>
+          <button type="button" class="c-icon-btn c-row-more" data-act="row-menu" aria-label="More for ${esc(t.title)}" aria-haspopup="menu" aria-expanded="false">${ic("more")}</button></div>`;
+      }).join("")}</div>`;
+      if (soon.length > 2) html += `<button type="button" class="c-link c-more" data-today="coming">${todayUI.comingAll ? "Show less" : `Show ${soon.length - 2} more this week →`}</button>`;
+    }
+
+    // 6. Done today: one collapsed green row
+    const doneToday = S.tasks.filter((t) => t.done_at && t.done_at >= sod).sort((a, b) => b.done_at - a.done_at);
+    if (doneToday.length) {
+      html += C.collapsedRow(`${doneToday.length} done today`, { tone: "ok", icon: "check", expanded: todayUI.doneOpen, attrs: `data-today="done-row"` });
+      if (todayUI.doneOpen) html += `<div class="c-list c-done-list">${doneToday.map((t) => C.taskRow({ id: t.id, title: t.title, done: true, menu: false, metaHTML: `<span>Done ${esc(clock(new Date(t.done_at * 1000)))}</span>` })).join("")}</div>`;
+    }
+    setHTML($("v-today"), html);
   }
 
+  // Today's own buttons (the task rows use the shared task actions below)
+  $("v-today").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-today], [data-brief], [data-weekly]"); if (!b) return;
+    if (b.dataset.brief) {
+      if (briefBusy) return;
+      if (b.dataset.brief === "dismiss") {
+        await api("POST", "/api/brief/dismiss");
+        if (S.weekly) await api("POST", `/api/weekly/${S.weekly.week}/seen`);
+        return refresh(true);
+      }
+      briefBusy = true; S.brief = null; renderToday(openTasks());
+      try { await api("POST", "/api/brief"); } catch (err) { toastMsg(err.message); }
+      briefBusy = false; return refresh(true);
+    }
+    if (b.dataset.weekly) {
+      if (!S.weekly) return;
+      const wk = S.weekly.week;
+      if (b.dataset.weekly === "open") M.openWeekly(wk);
+      await api("POST", `/api/weekly/${wk}/seen`); return refresh(true);
+    }
+    const act = b.dataset.today, t = S.tasks.find((x) => String(x.id) === b.dataset.id);
+    if (act === "start" && t) return startFocus(t.id, t.estimate_min || 25);
+    if (act === "done" && t) return markDone(t);
+    if (act === "tomorrow" && t) return moveTomorrow(t);
+    if (act === "estimate" && t) return pickEstimate(b, t);
+    if (act === "nudge") return M.draftFollowup ? M.draftFollowup(Number(b.dataset.id)) : (switchTab("clients"), M.openClient(Number(b.dataset.id)));
+    if (act === "coming") { todayUI.comingAll = !todayUI.comingAll; return renderToday(openTasks()); }
+    if (act === "done-row") { todayUI.doneOpen = !todayUI.doneOpen; return renderToday(openTasks()); }
+    if (act === "plan") { if (M.planner) M.planner.state.view = "plan"; switchTab("tasks"); renderTasks(openTasks()); }
+  });
+
+  // Shared task actions: done with undo, tomorrow, estimate.
+  async function markDone(t) {
+    await api("POST", `/api/tasks/${t.id}/done`, { done: true });
+    if (t.repeat) toastMsg("Done for now. It comes back " + (t.repeat_label || "next time"));
+    else showUndo("Marked done", () => api("POST", `/api/tasks/${t.id}/done`, { done: false }));
+    return refresh(true);
+  }
+  async function moveTomorrow(t) {
+    try {
+      if (t.due_at) {
+        const d = new Date(t.due_at * 1000);
+        await api("PATCH", `/api/tasks/${t.id}`, { when_text: `tomorrow ${pad2(d.getHours())}:${pad2(d.getMinutes())}` });
+      } else await api("PATCH", `/api/tasks/${t.id}`, { planned_day: isoDay(1) });
+      toastMsg("Moved to tomorrow");
+    } catch (err) { toastMsg(err.message); }
+    refresh(true);
+  }
+  function pickEstimate(anchor, t) {
+    const opts = [15, 30, 45, 60, 90, 120, 180];
+    C.menu(anchor, [...opts.map((m) => ({ id: String(m), label: mins(m), on: t.estimate_min === m })), ...(t.estimate_min ? [{ id: "0", label: "No estimate" }] : [])],
+      async (id) => { await api("PATCH", `/api/tasks/${t.id}`, { estimate_min: Number(id) }); refresh(true); });
+  }
+  function rowMenu(anchor, taskEl, t) {
+    const items = [
+      ...(t.done_at ? [] : [{ id: "focus", label: `Start · ${t.estimate_min || 25} min`, icon: "play" }]),
+      { id: "when", label: t.due_at ? "Change time or reminder" : "Set a time or reminder", icon: "bell" },
+      { id: "estimate", label: t.estimate_min ? `Estimate · ${mins(t.estimate_min)}` : "Set an estimate", icon: "clock" },
+      ...(t.done_at ? [] : [{ id: "tomorrow", label: "Move to tomorrow", icon: "calendar" }]),
+      { id: "rename", label: "Rename", icon: "edit" },
+      { id: "delete", label: "Delete", icon: "trash" },
+    ];
+    C.menu(anchor, items, async (id) => {
+      if (id === "focus") return startFocus(t.id, t.estimate_min || 25);
+      if (id === "when") return editWhen(taskEl, t);
+      if (id === "estimate") return pickEstimate(anchor, t);
+      if (id === "tomorrow") return moveTomorrow(t);
+      if (id === "rename") return editTitle(taskEl.querySelector(".title"), t.id);
+      if (id === "delete") {
+        await api("DELETE", `/api/tasks/${t.id}`);
+        showUndo("Task deleted", () => api("POST", `/api/tasks/${t.id}/restore`));
+        return refresh(true);
+      }
+    });
+  }
+
+  // Tasks › List: Scheduled, Anytime, Routines, then the done ones behind one row.
+  let listDoneOpen = false;
+  function listMeta(t) {
+    const now = Date.now() / 1000, parts = [];
+    if (t.due_at) parts.push(t.due_at < now && !t.repeat ? `<span class="late">Overdue · ${esc(whenLabel(t.due_at))}</span>` : `<span>${esc(whenLabel(t.due_at))}</span>`);
+    if (t.doing) parts.push(`<span class="doing">In progress</span>`);
+    if (t.repeat_label) parts.push(`<span>${ic("repeat")} ${esc(t.repeat_label)}</span>`);
+    if (t.estimate_min) parts.push(`<span>${mins(t.estimate_min)}</span>`);
+    if (t.phone_seq && t.phone_for && t.phone_for > now) parts.push(`<span title="Scheduled on your phone">${ic("phone")} phone</span>`);
+    return parts.join(`<span class="sep">·</span>`);
+  }
+  function listGroup(title, items) {
+    if (!items.length) return "";
+    return C.sectionHeader(title, { count: items.length }) + `<div class="c-list">${items.map((t) => C.taskRow({ id: t.id, title: t.title, metaHTML: listMeta(t), chipText: clientOf(t) })).join("")}</div>`;
+  }
   function renderTasks(open) {
     const pl = window.M && M.planner;
     if (pl && pl.state.view !== "list") return pl.render($("v-tasks"), S);
-    const scheduled = open.filter((t) => t.due_at && !t.repeat);
+    const byDue = (a, b) => a.due_at - b.due_at;
+    const scheduled = open.filter((t) => t.due_at && !t.repeat).sort(byDue);
     const anytime = open.filter((t) => !t.due_at);
-    const routines = open.filter((t) => t.repeat);
-    const done = S.tasks.filter((t) => t.done_at);
-    let html = group("Scheduled", scheduled) + group("Anytime", anytime) + group("Routines", routines) + group("Done recently", done);
-    if (!open.length) html = `<div class="empty"><b>No open tasks.</b>Start with <code>todo: …</code> or press Tab in the box to pick Task.</div>` + html;
-    setHTML($("v-tasks"), (pl ? pl.seg() : "") + html);
+    const routines = open.filter((t) => t.repeat).sort(byDue);
+    const done = S.tasks.filter((t) => t.done_at).sort((a, b) => b.done_at - a.done_at);
+    let html = listGroup("Scheduled", scheduled) + listGroup("Anytime", anytime) + listGroup("Routines", routines);
+    if (!open.length) html = `<div class="c-empty"><b>No open tasks.</b><span>Type one in the box above, like “call Tom fri 3pm 30m”.</span></div>`;
+    if (done.length) {
+      html += C.collapsedRow(`${done.length} done recently`, { tone: "ok", icon: "check", expanded: listDoneOpen, attrs: `data-list="done-row"` });
+      if (listDoneOpen) html += `<div class="c-list c-done-list">${done.map((t) => C.taskRow({ id: t.id, title: t.title, done: true, menu: false, metaHTML: `<span>Done ${esc(whenLabel(t.done_at))}</span>` })).join("")}</div>`;
+    }
+    setHTML($("v-tasks"), (pl ? pl.subTabs() : "") + `<div class="tk-list">${html}</div>`);
+    if (pl) pl.syncWide();
   }
+  $("v-tasks").addEventListener("click", (e) => {
+    if (e.target.closest('[data-list="done-row"]')) { listDoneOpen = !listDoneOpen; renderTasks(openTasks()); }
+  });
 
+  // A note's colour is its label. Yellow is the database default, so it means "no label".
+  const LABELS = [["yellow", "No label"], ["green", "Green"], ["blue", "Blue"], ["pink", "Pink"], ["purple", "Purple"], ["gray", "Grey"]];
   function noteHTML(n) {
-    return `
-      <div class="note ${esc(n.color)}" data-note="${n.id}">
-        ${n.pinned ? `<span class="pinmark">${ic("pin")}</span>` : ""}
-        <textarea data-act="note-body" rows="1">${esc(n.body)}</textarea>
-        <div class="nfoot">
-          <div class="colors">${NOTE_COLORS.map((c) => `<span data-color="${c}" style="background:var(--n-${c})" title="${c}"></span>`).join("")}</div>
-          <div>
-            <span class="age">${ago(n.updated_at)}</span>
-            <button class="nbtn" data-act="note-pin" title="${n.pinned ? "Unpin" : "Pin to Today"}">${ic("pin", "sm")}</button>
-            <button class="nbtn" data-act="note-del" title="Delete">${ic("trash", "sm")}</button>
-          </div>
-        </div>
+    const label = n.color !== "yellow" && LABELS.find(([k]) => k === n.color);
+    return `<div class="nt ${label ? esc(n.color) : ""}" data-note="${n.id}">
+        <textarea data-act="note-body" rows="1" aria-label="Note" placeholder="Write something…">${esc(n.body)}</textarea>
+        <div class="nt-f"><span>${label ? `${label[1]} · ` : ""}${ago(n.updated_at)}</span>
+          <button type="button" class="c-icon-btn" data-act="note-menu" aria-label="More for this note" title="Pin, label, copy, delete" aria-haspopup="menu" aria-expanded="false">${ic("more")}</button></div>
       </div>`;
   }
 
   function renderNotes() {
     const q = $("note-search").value.trim().toLowerCase();
     const list = q ? S.notes.filter((n) => n.body.toLowerCase().includes(q)) : S.notes;
-    const changed = setHTML($("notes"), list.length
-      ? list.map(noteHTML).join("")
-      : `<div class="empty" style="column-span:all"><b>${q ? "No matching notes." : "No notes yet."}</b>${q ? "" : "Anything you type without a time becomes a note."}</div>`);
+    const part = (title, l) => (l.length ? C.sectionHeader(title, { count: l.length }) + l.map(noteHTML).join("") : "");
+    const changed = setHTML($("notes"), q ? part("Found", list) || `<p class="c-empty-line">No note says “${esc(q)}”. Type / in the box above to search by meaning.</p>`
+      : part("Pinned", list.filter((n) => n.pinned)) + part("Notes", list.filter((n) => !n.pinned)) || C.empty("No notes yet.", "Anything you type above without a time becomes a note."));
     if (changed) autosize($("notes"));
   }
 
   function autosize(root) {
-    root.querySelectorAll(".note textarea").forEach((ta) => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; });
+    root.querySelectorAll(".nt textarea").forEach((ta) => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; });
+  }
+
+  function noteMenu(anchor, n) {
+    const text = () => anchor.closest(".nt").querySelector("textarea").value;
+    C.menu(anchor, [{ id: "pin", label: n.pinned ? "Unpin" : "Pin to the top", icon: "pin" }, { id: "label", label: n.color === "yellow" ? "Add a colour label" : "Change the label", icon: "palette" },
+      { id: "copy", label: "Copy", icon: "copy" }, { id: "del", label: "Delete", icon: "trash" }], async (id) => {
+      if (id === "pin") { await api("PATCH", `/api/notes/${n.id}`, { pinned: n.pinned ? 0 : 1 }); return refresh(true); }
+      if (id === "copy") { try { await navigator.clipboard.writeText(text()); toastMsg("Copied"); } catch { toastMsg("Couldn't copy"); } return; }
+      if (id === "label") return C.menu(anchor, LABELS.map(([k, l]) => ({ id: k, label: l, swatch: k, on: k === n.color })), async (color) => { await api("PATCH", `/api/notes/${n.id}`, { color }); refresh(true); });
+      await api("DELETE", `/api/notes/${n.id}`);
+      showUndo("Note deleted", () => api("POST", `/api/notes/${n.id}/restore`));
+      return refresh(true);
+    });
   }
 
   // --------------------------------------------------------- task actions
   $("scroll").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-act]"); if (!b) return;
     const taskEl = b.closest(".task");
-    const noteEl = b.closest(".note");
+    const noteEl = b.closest(".nt");
     const act = b.dataset.act;
     if (taskEl) {
       const id = taskEl.dataset.id;
       const t = S.tasks.find((x) => String(x.id) === id);
       if (act === "toggle") {
         taskEl.classList.add("done");
-        await api("POST", `/api/tasks/${id}/done`, { done: !t.done_at });
-        if (t.repeat) toastMsg("Done for now. It comes back " + (t.repeat_label || "next time"));
-        return refresh(true);
+        if (t.done_at) { await api("POST", `/api/tasks/${id}/done`, { done: false }); return refresh(true); }
+        return markDone(t);
       }
+      if (act === "row-menu") return rowMenu(b, taskEl, t);
       if (act === "delete") {
         await api("DELETE", `/api/tasks/${id}`);
         showUndo("Task deleted", () => api("POST", `/api/tasks/${id}/restore`));
         return refresh(true);
       }
-      if (act === "focus") {
-        const tools = taskEl.querySelector(".tools");
-        tools.innerHTML = `<button data-act="focus-go" data-min="25" title="25 minutes">25m</button><button data-act="focus-go" data-min="50" title="50 minutes">50m</button>`;
-        tools.classList.add("show");
-        return;
-      }
-      if (act === "focus-go") {
-        document.querySelectorAll(".view").forEach((v) => { v._html = null; });  // redraw: put the task's tools back
-        return startFocus(Number(id), Number(b.dataset.min));
-      }
       if (act === "title") return editTitle(b, id);
       if (act === "when") return editWhen(taskEl, t);
     }
-    if (noteEl) {
-      const id = noteEl.dataset.note;
-      const n = S.notes.find((x) => String(x.id) === id);
-      if (act === "note-pin") { await api("PATCH", `/api/notes/${id}`, { pinned: n.pinned ? 0 : 1 }); return refresh(true); }
-      if (act === "note-del") {
-        await api("DELETE", `/api/notes/${id}`);
-        showUndo("Note deleted", () => api("POST", `/api/notes/${id}/restore`));
-        return refresh(true);
-      }
-    }
+    if (noteEl && act === "note-menu") return noteMenu(b, S.notes.find((x) => String(x.id) === noteEl.dataset.note));
   });
 
   $("scroll").addEventListener("click", (e) => {
     const c = e.target.closest("[data-open-client]");
     if (c && window.M) { switchTab("clients"); M.openClient(Number(c.dataset.openClient)); }
-  });
-
-  // color dots have no data-act; handle separately
-  $("scroll").addEventListener("click", async (e) => {
-    const c = e.target.dataset && e.target.dataset.color;
-    const noteEl = e.target.closest && e.target.closest(".note");
-    if (c && noteEl && !e.target.closest("[data-act]")) {
-      await api("PATCH", `/api/notes/${noteEl.dataset.note}`, { color: c });
-      refresh(true);
-    }
   });
 
   function editTitle(el, id) {
@@ -552,8 +677,8 @@
     if (taskEl.querySelector(".when-edit")) return;
     const box = document.createElement("div");
     box.className = "when-edit";
-    box.innerHTML = `<input placeholder="e.g. tomorrow 5pm, in 2 hours, every monday 9am"><button class="small ghost" data-x="clear" title="Remove time">${ic("x")}</button>`;
-    const pv = document.createElement("div"); pv.className = "when-edit pv";
+    box.innerHTML = `<input class="c-input" aria-label="When" placeholder="tomorrow 5pm, in 2 hours, every monday 9am">${C.iconButton({ icon: "x", label: "Remove the time", attrs: 'data-x="clear"' })}`;
+    const pv = document.createElement("div"); pv.className = "when-pv"; pv.setAttribute("role", "status");
     taskEl.querySelector(".body").append(box, pv);
     const input = box.querySelector("input"); input.focus();
     let timer;
@@ -566,7 +691,7 @@
       }, 120);
     });
     input.addEventListener("keydown", async (e) => {
-      if (e.key === "Escape") { box.remove(); pv.remove(); }
+      if (e.key === "Escape") { e.stopPropagation(); box.remove(); pv.remove(); }
       if (e.key === "Enter") {
         try { await api("PATCH", `/api/tasks/${t.id}`, { when_text: input.value }); refresh(true); }
         catch (err) { pv.textContent = err.message; }
@@ -581,14 +706,14 @@
   const noteTimers = {};
   $("scroll").addEventListener("input", (e) => {
     if (e.target.dataset.act !== "note-body") return;
-    const ta = e.target; const id = ta.closest(".note").dataset.note;
+    const ta = e.target; const id = ta.closest(".nt").dataset.note;
     ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px";
     clearTimeout(noteTimers[id]);
     noteTimers[id] = setTimeout(() => api("PATCH", `/api/notes/${id}`, { body: ta.value }).catch(() => {}), 500);
   });
   $("scroll").addEventListener("focusout", (e) => {
     if (e.target.dataset && e.target.dataset.act === "note-body") {
-      const id = e.target.closest(".note").dataset.note;
+      const id = e.target.closest(".nt").dataset.note;
       clearTimeout(noteTimers[id]);
       api("PATCH", `/api/notes/${id}`, { body: e.target.value }).then(() => setTimeout(() => refresh(), 50)).catch(() => {});
     }
@@ -603,7 +728,11 @@
   // -------------------------------------------------------------- capture
   const cap = $("cap");
   let pvTimer;
-  function growCap() { cap.style.height = "auto"; cap.style.height = Math.min(cap.scrollHeight, 160) + "px"; }
+  function growCap() {
+    cap.style.height = "auto";
+    cap.style.height = Math.min(cap.scrollHeight, 160) + "px";
+    cap.style.overflowY = cap.scrollHeight > 160 ? "auto" : "hidden";
+  }
   const aiOn = () => S && S.ai && S.ai.enabled && S.ai.available;
   const PREFIXED = /^\s*(note|n|idea|todo|task|t)\s*:/i;
   let aiTimer, aiPending = null, aiGuess = null, searchTimer;
@@ -613,7 +742,6 @@
     p.classList.remove("hidden", "warn", "ai");
     if (isAI) p.classList.add("ai");
     guessKind = g.kind;
-    setKindButtons(g.kind);
     if (g.kind === "note") p.textContent = "Saves as a note";
     else if (g.kind === "task") p.textContent = `Task · ${g.title}`;
     else if (!g.when) { p.textContent = g.label || "Add a time"; p.classList.add("warn"); }
@@ -623,9 +751,16 @@
   async function preview() {
     const text = cap.value;
     clearTimeout(aiTimer);
-    if (!text.trim()) { setKindButtons(null); $("cap-preview").classList.add("hidden"); return; }
+    renderCapHint();
+    if (!text.trim()) { $("cap-preview").classList.add("hidden"); return; }
+    if (text.trim().startsWith(">")) {
+      const p = $("cap-preview");
+      p.classList.remove("hidden", "warn", "ai");
+      const c = findCommand(text);
+      p.textContent = c ? `Open ${c.label} · Enter` : "Commands: " + COMMANDS.map((x) => ">" + x.name).join("  ");
+      return;
+    }
     if (text.trim().startsWith("/")) {
-      setKindButtons(null);
       const p = $("cap-preview");
       p.classList.remove("hidden", "warn"); p.classList.add("ai");
       p.textContent = "Search by meaning. Results show below.";
@@ -634,14 +769,12 @@
       return;
     }
     if (/^\s*lead\s*:/i.test(text)) {
-      setKindButtons(null);
       const p = $("cap-preview");
       p.classList.remove("hidden", "warn", "ai");
       p.textContent = "Adds a lead to Clients (name, need, source, budget)";
       return;
     }
     if (text.trim().startsWith("?")) {
-      setKindButtons(null);
       const p = $("cap-preview");
       p.classList.remove("hidden", "warn"); p.classList.add("ai");
       p.textContent = aiOn() ? "Ask Margin. Press Enter." : "Ask needs the local AI (Settings).";
@@ -673,12 +806,35 @@
     return promise;
   }
 
-  function setKindButtons(k) {
-    document.querySelectorAll("#kinds button").forEach((b) => b.classList.toggle("on", b.dataset.kind === k));
+  // Capture commands: >money, >tools, >settings… (Money and Tools live in the ⋯ menu)
+  const COMMANDS = [
+    { name: "today", label: "Today", tab: "today" }, { name: "tasks", label: "Tasks", tab: "tasks" },
+    { name: "notes", label: "Notes", tab: "notes" }, { name: "time", label: "Time", tab: "day" },
+    { name: "clients", label: "Clients", tab: "clients" }, { name: "money", label: "Money", tab: "money" },
+    { name: "tools", label: "Tools", tab: "tools" }, { name: "settings", label: "Settings", run: () => openSettings() },
+  ];
+  function findCommand(text) {
+    const w = text.trim().slice(1).trim().toLowerCase();
+    return w ? COMMANDS.find((c) => c.name.startsWith(w)) : null;
+  }
+  function runCommand(text) {
+    const c = findCommand(text);
+    if (!c) return;
+    cap.value = ""; kind = null; growCap(); preview();
+    if (c.run) c.run(); else switchTab(c.tab);
+  }
+  // Right side of the capture bar: the global shortcut when empty, how to save while typing.
+  function renderCapHint() {
+    const typing = !!cap.value.trim();
+    const keys = ((S && S.hotkey) || "ctrl+alt+space").split("+").map((k) => k[0].toUpperCase() + k.slice(1)).join(" ");
+    // The shortcut shows on Today; other tabs have longer prompts (DESIGN.md › Layout).
+    const html = typing ? `${C.keyHint(["↵"])} save ${C.keyHint(["Tab"])} type` : tab === "today" ? C.keyHint([keys]) : "";
+    if ($("cap-hint").dataset.v !== html) { $("cap-hint").dataset.v = html; $("cap-hint").innerHTML = html; }
+    $("cap-hint").title = typing ? "Enter saves · Tab changes note / task / reminder" : "Opens this bar from anywhere";
   }
   cap.addEventListener("input", () => { growCap(); clearTimeout(pvTimer); pvTimer = setTimeout(preview, 100); });
   cap.addEventListener("keydown", async (e) => {
-    if (e.key === "Tab") {
+    if (e.key === "Tab" && cap.value.trim()) {  // empty: Tab moves on, as everywhere
       e.preventDefault();
       const order = ["note", "task", "reminder"];
       kind = order[(order.indexOf(kind || guessKind) + (e.shiftKey ? 2 : 1)) % 3];
@@ -691,15 +847,12 @@
       else collapse();
     }
   });
-  $("kinds").addEventListener("click", (e) => {
-    const b = e.target.closest("button"); if (!b) return;
-    kind = b.dataset.kind; preview(); cap.focus();
-  });
 
   async function save() {
     const text = cap.value.trim(); if (!text) return;
     if (text.startsWith("?")) return doAsk(text);
     if (text.startsWith("/")) return M.search(text.slice(1));
+    if (text.startsWith(">")) return runCommand(text);
     const forced = kind;
     // If the AI is still reading this exact text, give it a moment (max 4 s).
     if (aiPending && aiPending.text === text) {
@@ -729,21 +882,18 @@
     if (!q) return;
     cap.value = ""; growCap(); preview();
     $("answer").classList.remove("hidden", "searching");
-    $("answer-q").textContent = "You asked: " + q;
+    $("answer-q").textContent = q;
     const a = $("answer-a");
-    a.classList.add("loading");
+    lastAnswer = null;
     a.innerHTML = '<span class="spin"></span>Thinking on your GPU…';
-    $("answer-meta").textContent = "";
+    $("answer-f").classList.add("hidden");
     try {
       const r = await api("POST", "/api/ask", { q });
       lastAnswer = r;
-      a.classList.remove("loading");
       a.textContent = r.answer;
       $("answer-meta").textContent = r.ms ? `${(r.ms / 1000).toFixed(1)} s on your GPU` : "";
-    } catch (err) {
-      a.classList.remove("loading");
-      a.textContent = err.message;
-    }
+      $("answer-f").classList.remove("hidden");
+    } catch (err) { a.textContent = err.message; }
   }
   $("b-answer-close").addEventListener("click", () => $("answer").classList.add("hidden"));
   $("b-answer-copy").addEventListener("click", async () => {
@@ -751,21 +901,52 @@
   });
   $("b-answer-note").addEventListener("click", async () => {
     if (!lastAnswer) return;
-    await api("POST", "/api/notes", { body: `Q: ${lastAnswer.question}\n\n${lastAnswer.answer}`, color: "purple" });
+    await api("POST", "/api/notes", { body: `Q: ${lastAnswer.question}\n\n${lastAnswer.answer}` });
     toastMsg("Saved as a note"); refresh(true);
   });
 
   // ----------------------------------------------------------------- tabs
+  const TAB_TITLES = { today: "Today", tasks: "Tasks", notes: "Notes", day: "Time", clients: "Clients", money: "Money", tools: "Tools" };
+  const TAB_ORDER = ["today", "tasks", "notes", "day", "clients", "money", "tools"];
+  const PLACEHOLDERS = {
+    tasks: "Add a task… try “call Tom fri 3pm 30m”",
+    notes: "Write a note… type / to search",
+    clients: "Add a lead… try “lead: Sara, chatbot, $500”",
+  };
   function switchTab(name) {
+    if (!TAB_TITLES[name]) return;
     tab = name;
-    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+    document.body.dataset.tab = name;
+    $("h-title").textContent = TAB_TITLES[name];
+    cap.placeholder = PLACEHOLDERS[name] || "Capture… ? to ask, / to search";
+    renderCapHint();
+    document.querySelectorAll("#tabs button[data-tab]").forEach((b) => {
+      b.classList.toggle("on", b.dataset.tab === name);
+      if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    $("b-more").classList.toggle("on", name === "money" || name === "tools");
+    if (window.M && M.planner) M.planner.syncWide();  // Board draws the pad wide; leaving Tasks puts it back
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "v-" + name));
     autosize($("v-" + name));
-    if (name === "day") loadDay();
     const mod = window.M && M.tabs[name];
     if (mod) mod.show();
   }
-  $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) switchTab(b.dataset.tab); });
+  $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) switchTab(b.dataset.tab); });
+  $("b-more").addEventListener("click", (e) => {
+    if (e.currentTarget.getAttribute("aria-expanded") === "true") return C.closeMenu();
+    C.menu(e.currentTarget, [
+      { id: "money", label: "Money", icon: "wallet", keys: ["Alt", "6"], on: tab === "money" },
+      { id: "tools", label: "Tools", icon: "tools", keys: ["Alt", "7"], on: tab === "tools" },
+      { id: "settings", label: "Settings", icon: "sliders" },
+    ], (id) => (id === "settings" ? openSettings() : switchTab(id)));
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-7]$/.test(e.code)) {
+      e.preventDefault(); switchTab(TAB_ORDER[Number(e.code.slice(5)) - 1]);
+    }
+  });
+  // The banners at the top of the content have their own click handlers; keep them away from the task-list ones.
+  ["click", "input", "focusout"].forEach((ev) => $("banners").addEventListener(ev, (e) => e.stopPropagation()));
 
   // ------------------------------------------------------------ pad modes
   // The window itself belongs to the Tauri shell; in a plain browser (dev) these are no-ops.
@@ -774,6 +955,7 @@
     try {
       if (TAURI) await TAURI.invoke("set_mode", { mode });  // in a plain browser only the layout changes
       document.body.dataset.mode = mode;
+      $("b-pin").setAttribute("aria-pressed", String(mode === "docked"));
     } catch (e) { /* browser preview */ }
   }
   async function focusPad(capture) {
@@ -820,8 +1002,9 @@
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && document.activeElement !== cap) {
-      if (!$("settings").classList.contains("hidden")) $("settings").classList.add("hidden");
-      else collapse();
+      if (!$("modal").classList.contains("hidden")) return;  // Esc closes the open sheet, not the pad
+      if (!$("settings").classList.contains("hidden")) return stPage ? showPage("") : closeSettings();
+      collapse();
     }
   });
 
@@ -830,179 +1013,15 @@
     setTimeout(() => { cap.focus(); cap.select(); }, 60);
   }
 
-  // ------------------------------------------------------------- timeline
-  let dayOffset = 0;
-  let explained = null, explainBusy = false;
-  function explainHTML(d) {
-    if (!d.blocks.length) return "";
-    if (explainBusy) return `<div class="explain"><span class="spin"></span>Reading your day on the GPU… (about half a minute)</div>`;
-    if (!explained) {
-      return aiOn() ? `<div class="ai-row"><button class="small primary" data-day="explain">${ic("sparkles")} Explain my day</button><span class="muted tiny">Turns this list into the tasks you worked on.</span></div>` : "";
-    }
-    const r = explained.result;
-    const cats = (r.by_category || []).map(([c, m]) => `<span class="chip ${c.replace(/ /g, "-")}">${esc(c)} ${dur(m * 60)}</span>`).join("");
-    const sess = r.sessions.slice().reverse().map((x) => `
-      <div class="sess"><span class="tm">${esc(x.start)}–${esc(x.end)}</span><span class="lb">${esc(x.label)}</span><span class="mn">${dur(x.minutes * 60)}</span>
-      <span></span><span><span class="chip ${x.category.replace(/ /g, "-")}">${esc(x.category)}</span></span><span></span></div>`).join("");
-    const from = [r.commits ? `${r.commits} commit${r.commits === 1 ? "" : "s"}` : "", r.github ? `${r.github} GitHub item${r.github === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
-    const stand = r.standup.length ? `<div class="group" style="margin:10px 0 0"><h4>Standup / client update <button class="small ghost" data-day="copy-standup" style="float:right">Copy</button></h4><ul class="standup">${r.standup.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${from ? `<div class="muted tiny">Includes ${from}.</div>` : ""}</div>` : "";
-    const shipped = (r.shipped || []).length ? `<div class="group" style="margin:10px 0 0"><h4>Shipped</h4>${r.shipped.map((g) => `<div class="ship"><b>${esc(g.client)}</b><ul class="standup">${g.items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`).join("")}</div>` : "";
-    return `<div class="explain">
-      <div class="group" style="margin:0"><h4>What you worked on ${explained.stale ? '<button class="small ghost" data-day="explain" style="float:right">Update</button>' : ""}</h4></div>
-      <p class="sum">${esc(r.summary)}</p>
-      <div class="cats">${cats}</div>
-      ${sess}
-      ${stand}${shipped}
-    </div>`;
-  }
-  let dayBusy = false;
-  function isoDay(offset) {
-    const d = new Date(); d.setDate(d.getDate() + offset);
-    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-  }
-  async function loadDay() {
-    if (dayBusy) return;
-    dayBusy = true;
-    try {
-      const day = isoDay(dayOffset);
-      const [d, ex] = await Promise.all([
-        api("GET", "/api/activity?day=" + day),
-        api("GET", "/api/activity/explain?day=" + day).catch(() => null),
-      ]);
-      if (!explainBusy) explained = ex;
-      renderDay(d);
-    }
-    catch (e) { setHTML($("v-day"), `<div class="empty"><b>Timeline unavailable.</b>${esc(e.message)}</div>`); }
-    finally { dayBusy = false; }
-  }
-  function renderDay(d) {
-    const a = S.activity;
-    const now = Date.now() / 1000;
-    const dateLabel = dayOffset === 0 ? "Today" : dayOffset === -1 ? "Yesterday"
-      : new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
-    const state = !a.enabled ? ["off", "Recording is off"] : a.paused_until ? ["paused", `Paused until ${clock(new Date(a.paused_until * 1000))}`] : ["", "Recording"];
-    const controls = !a.enabled
-      ? `<button class="small" data-day="enable">Turn on</button>`
-      : a.paused_until
-        ? `<button class="small" data-day="resume">Resume</button>`
-        : `<button class="small ghost" data-day="pause" data-min="30">${ic("pause")}30m</button><button class="small ghost" data-day="forget">${ic("trash")}Last 15m</button>`;
-    let html = `
-      <div class="day-nav">
-        <button data-day="prev" title="Previous day">${ic("left")}</button>
-        <span class="d">${esc(dateLabel)}</span>
-        <button data-day="next" title="Next day" ${dayOffset >= 0 ? "disabled" : ""}>${ic("right")}</button>
-      </div>
-      <div class="track-row"><span class="live ${state[0]}"></span>${esc(state[1])}<span class="sp"></span>${controls}</div>
-      <div class="stats">
-        <div class="stat"><div class="v">${dur(d.active_secs)}</div><div class="k">active</div></div>
-        <div class="stat"><div class="v">${d.first ? clock(new Date(d.first * 1000)) : "–"}</div><div class="k">started</div></div>
-        <div class="stat"><div class="v">${dur(d.away_secs)}</div><div class="k">away</div></div>
-      </div>`;
-    if (d.apps.length) {
-      const max = d.apps[0].secs || 1;
-      html += `<div class="group"><h4>Where your time went</h4><div class="apps">${d.apps.map((x) => `
-        <div class="app-row"><span>${esc(x.app)}</span><span class="t">${dur(x.secs)}</span><div class="bar"><i style="width:${Math.max(2, (x.secs / max) * 100).toFixed(1)}%"></i></div></div>`).join("")}</div></div>`;
-    }
-    if ((d.meetings || []).length) {
-      html += `<div class="group"><h4>Meetings</h4>${d.meetings.map((m) => `<div class="meet"><span class="r">${clock(new Date(m.start * 1000))} – ${clock(new Date(m.end * 1000))}</span>
-        <span class="mt">${esc(m.title)}</span>${m.client ? `<span class="own-chip on">${ic("briefcase", "sm")}${esc(m.client)}</span>` : ""}</div>`).join("")}</div>`;
-    }
-    const v = S.voice || {};
-    if (d.is_today && v.ready && !v.meeting) {
-      html += `<div class="row gap" style="margin:4px 0 10px"><button class="small" data-day="rec-call">${ic("rec")}Record a call</button><span class="muted tiny">Notes, decisions and your action items as tasks.</span></div>`;
-    }
-    if ((d.notes_meetings || []).length) {
-      html += `<div class="group"><h4>Meeting notes</h4>${d.notes_meetings.map((n) => `<div class="card" data-day="meeting" data-id="${n.id}">
-        <div class="t"><span>${esc(n.title || "Call")} <span class="muted">· ${clock(new Date(n.start_ts * 1000))} · ${n.minutes} min</span></span>${n.client ? `<span class="stage-chip won">${esc(n.client)}</span>` : ""}</div>
-        <div class="m">${n.status === "done" ? esc((n.summary || n.error || "Transcript ready").slice(0, 140)) : n.status === "failed" ? `<span class="warn">${esc(n.error)}</span>` : `<span><span class="spin"></span>${n.status === "summarizing" ? "Writing the notes…" : "Transcribing…"}</span>`}</div></div>`).join("")}</div>`;
-    }
-    html += explainHTML(d);
-    const blocks = d.blocks.slice().reverse();
-    dayBlocks = blocks;
-    if (blocks.length) {
-      html += `<div class="group"><h4>What you did${d.is_today ? " (latest first)" : ""}</h4><div class="tl">${blocks.map((b, i) => {
-        const live = d.is_today && i === 0 && b.kind === "active" && now - b.end < 30;
-        const name = b.kind === "off" ? "PC off or asleep" : b.kind === "away" ? (b.titles[0] === "Locked" ? "Locked" : "Away") : b.app;
-        const titles = b.kind === "active" ? b.titles.filter((t) => t && t !== b.app).map((t) => `<div class="ti" title="${esc(t)}">${esc(t)}</div>`).join("") : "";
-        const also = b.also.length ? `<div class="also">+ quick looks at ${esc(b.also.join(", "))}</div>` : "";
-        const owner = b.kind === "active" ? `<div class="owner"><button class="own-chip ${b.client ? "on" : ""}" data-day="whose" data-i="${i}"
-          title="Whose time was this?">${b.client ? ic("briefcase", "sm") + esc(b.client) : "Whose time?"}</button></div><div class="whose" id="whose-${i}"></div>` : "";
-        return `<div class="blk ${b.kind} ${live ? "now" : ""}">
-          <div class="h"><span class="a">${esc(name)}</span><span class="r">${clock(new Date(b.start * 1000))} – ${live ? "now" : clock(new Date(b.end * 1000))} · ${dur(b.secs)}</span></div>
-          ${titles}${also}${owner}</div>`;
-      }).join("")}</div></div>`;
-    } else {
-      html += `<div class="empty"><b>${dayOffset === 0 ? "Nothing recorded yet today." : "Nothing recorded this day."}</b>${dayOffset === 0 ? "Keep working. Your day fills in here as you go." : ""}</div>`;
-    }
-    setHTML($("v-day"), html);
-  }
-  let dayBlocks = [];
-  async function showWhose(i) {
-    const blk = dayBlocks[i], box = $("whose-" + i);
-    if (box.innerHTML) { box.innerHTML = ""; return; }
-    const list = (await api("GET", "/api/clients")).clients.filter((c) => c.stage === "won");
-    box.innerHTML = `<div class="form whose-f">
-      <select data-w="client">${list.map((c) => `<option value="${c.id}" ${c.id === blk.client_id ? "selected" : ""}>${esc(c.company || c.name)}${c.is_job ? " (job)" : ""}</option>`).join("")}
-        <option value="none">Not client work</option>${blk.client_id ? "" : '<option value="" selected disabled>Whose time was it?</option>'}</select>
-      <label class="row" style="margin:0;gap:6px"><input type="checkbox" data-w="learn" checked style="width:auto">Next time too, for ${esc(blk.app)} windows with</label>
-      <input data-w="words" value="${esc(blk.suggest || "")}" placeholder="words in the window title, comma separated">
-      <div class="row gap"><button class="small primary" data-day="whose-save" data-i="${i}">Save</button><span class="muted tiny">Changes this stretch now; the rule counts the same windows on later days.</span></div></div>`;
-  }
-  $("v-day").addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-day]"); if (!b) return;
-    const act = b.dataset.day;
-    if (act === "whose") return showWhose(Number(b.dataset.i));
-    if (act === "rec-call") {
-      try { await api("POST", "/api/meeting/start", {}); } catch (err) { return toastMsg(err.message); }
-      return refresh(true);
-    }
-    if (act === "meeting") return M.openMeeting(Number(b.dataset.id));
-    if (act === "whose-save") {
-      const i = Number(b.dataset.i), blk = dayBlocks[i], box = $("whose-" + i);
-      const learn = box.querySelector('[data-w="learn"]').checked;
-      if (!box.querySelector('[data-w="client"]').value) return toastMsg("Pick a client or job first");
-      try {
-        await api("POST", "/api/activity/assign", { start: blk.start, end: blk.end, client_id: box.querySelector('[data-w="client"]').value,
-          words: learn ? box.querySelector('[data-w="words"]').value : "", exe: blk.exe });
-        toastMsg(learn ? "Saved · Margin will count these windows the same way" : "Saved for this stretch");
-      } catch (err) { return toastMsg(err.message); }
-      return loadDay();
-    }
-    if (act === "prev") { dayOffset -= 1; explained = null; return loadDay(); }
-    if (act === "next") { dayOffset = Math.min(0, dayOffset + 1); explained = null; return loadDay(); }
-    if (act === "copy-standup") {
-      const res = explained.result;
-      const text = res.standup.map((x) => "- " + x).join("\n") + ((res.shipped || []).length
-        ? "\n\nShipped\n" + res.shipped.map((g) => g.client + "\n" + g.items.map((x) => "  - " + x).join("\n")).join("\n") : "");
-      try { await navigator.clipboard.writeText(text); toastMsg("Standup copied"); } catch { toastMsg("Couldn't copy"); }
-      return;
-    }
-    if (act === "explain") {
-      explainBusy = true; loadDay();
-      try { explained = await api("POST", "/api/activity/explain", { day: isoDay(dayOffset) }); }
-      catch (err) { toastMsg(err.message); }
-      explainBusy = false;
-      return loadDay();
-    }
-    if (act === "pause") await api("POST", "/api/activity/pause", { minutes: Number(b.dataset.min) });
-    if (act === "resume") await api("POST", "/api/activity/pause", { minutes: 0 });
-    if (act === "enable") await api("POST", "/api/settings", { tracking_enabled: true });
-    if (act === "forget") {
-      if (!confirm("Delete the last 15 minutes of your activity timeline? This can't be undone.")) return;
-      await api("POST", "/api/activity/forget", { minutes: 15 });
-      toastMsg("Forgot the last 15 minutes");
-    }
-    refresh();
-  });
-
   // ---------------------------------------------------------------- glass
   // On/off and Clear..Tinted, like iOS 26.1. The page's own see-through layer and Windows' blur behind the
   // window both follow the slider; dragging previews live, letting go saves.
+  // Clear stops at 0.64: over a white (dark theme) or black (light theme) window, less makes small text unreadable.
   let glassSent = "";
   function applyGlass(on, level, push = true) {
     const live = !!TAURI || new URLSearchParams(location.search).get("glass") === "1";  // a plain browser has no blur behind
     document.documentElement.classList.toggle("glass", !!on && live);
-    document.documentElement.style.setProperty("--glass-a", (0.32 + 0.62 * Math.max(0, Math.min(100, level)) / 100).toFixed(3));
+    document.documentElement.style.setProperty("--glass-a", (0.64 + 0.3 * Math.max(0, Math.min(100, level)) / 100).toFixed(3));
     const key = `${on}|${level}`;
     if (push && TAURI && key !== glassSent) { glassSent = key; TAURI.invoke("set_glass", { on: !!on, level: Math.round(level) }).catch(() => {}); }
   }
@@ -1015,11 +1034,12 @@
     const dark = pref === "dark" || (pref === "system" && darkMQ.matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     localStorage.setItem("margin-theme", pref);
-    if (TAURI) TAURI.invoke("set_theme", { dark }).catch(() => {});  // glass tint follows the theme
+    if (TAURI) TAURI.invoke("set_theme", { dark, system: pref === "system" }).catch(() => {});  // glass tint follows the theme
     const next = { system: "Light", light: "Dark", dark: "System" }[pref];
     $("b-theme").innerHTML = ic(pref === "system" ? "monitor" : pref === "light" ? "sun" : "moon");
     $("b-theme").title = `Theme: ${pref[0].toUpperCase() + pref.slice(1)} (click for ${next})`;
-    document.querySelectorAll("#st-theme button").forEach((b) => b.classList.toggle("on", b.dataset.themePref === pref));
+    $("b-theme").setAttribute("aria-label", $("b-theme").title);
+    document.querySelectorAll("#st-theme button").forEach((b) => { b.classList.toggle("on", b.dataset.themePref === pref); b.setAttribute("aria-pressed", String(b.dataset.themePref === pref)); });
     if (save) api("POST", "/api/settings", { theme: pref }).catch(() => {});
   }
   darkMQ.addEventListener("change", () => { if (themePref === "system") applyTheme("system", false); });
@@ -1032,13 +1052,63 @@
     const p = await api("GET", "/api/profile");
     for (const k of ["name", "email", "address", "currency", "payment", "about", "target_rate", "home_currency"]) $("pf-" + k).value = p[k] || "";
   }
-  $("b-profile").addEventListener("click", async () => {
-    const body = {};
-    for (const k of ["name", "email", "address", "currency", "payment", "about", "target_rate", "home_currency"]) body[k] = $("pf-" + k).value;
-    await api("POST", "/api/profile", body); toastMsg("Business details saved");
+  // Everything in Settings saves when it changes; only keys, passphrases and one-off actions have a button.
+  $("settings").addEventListener("change", async (e) => {
+    const key = e.target.dataset.save, pf = e.target.id.startsWith("pf-") && e.target.id.slice(3);
+    if (!key && !pf) return;
+    try {
+      if (pf) await api("POST", "/api/profile", { [pf]: e.target.value });
+      else await api("POST", "/api/settings", { [key]: e.target.value });
+      toastMsg("Saved");
+    } catch (err) { toastMsg(err.message); }
+    if (key) refresh();
   });
+
+  // The list of pages, each with what it's set to now. Opening one hides the list; ← or Esc brings it back.
+  let stPage = "", stFrom = null;
+  function pages() {
+    const st = S.settings, ai = S.ai, v = S.voice || {};
+    const theme = { system: "Follows Windows", light: "Light", dark: "Dark" }[themePref];
+    const folders = (st.git_roots || []).length;
+    return [
+      ["Margin", [["look", "Appearance", "palette", `${theme} · ${{ top: "top", right: "right edge", left: "left edge" }[st.placement || "top"]}${st.glass === false ? "" : " · glass"}`],
+        ["keys", "Shortcuts", "keyboard", `${S.hotkey.split("+").map((k) => k[0].toUpperCase() + k.slice(1)).join("+")} to capture`]]],
+      ["On this PC", [["ai", "Local AI", "sparkles", !st.ai_enabled ? "Off" : ai.available ? `On · ${ai.model}` : ["Not ready", "warn"]],
+        ["voice", "Voice", "mic", v.ready ? "Ready" : v.state === "error" ? ["Setup stopped", "warn"] : "Not set up"],
+        ["activity", "Activity and work day", "clock", `${st.tracking_enabled ? "Recording" : "Not recording"} · ${hour(st.work_start || "09:00")} to ${hour(st.work_end || "18:00")}`]]],
+      ["Your work", [["business", "Business details", "briefcase", "Invoices, rates, proposals"],
+        ["calendar", "Calendar", "calendar", st.calendar_error ? ["Problem reading it", "warn"] : st.calendar_count ? `${st.calendar_count} connected` : "Not connected"],
+        ["commits", "Commits in your standup", "code", folders ? `${folders} folder${folders === 1 ? "" : "s"}${st.github_enabled ? " · GitHub" : ""}` : "No folders yet"]]],
+      ["Phone", [["phone", "iPhone reminders", "phone", !st.phone_enabled ? "Off" : S.phone_status.ok === false ? ["Offline, will retry", "warn"] : "On"]]],
+      ["Your data", [["backups", "Backups", "database", S.backup.restore_pending ? ["Restore waiting for a restart", "warn"] : S.backup.offsite_error ? ["Second copy has a problem", "warn"] : S.backup.last_day ? `Last one ${S.backup.last_day === isoDay(0) ? "today" : S.backup.last_day === isoDay(-1) ? "yesterday" : S.backup.last_day}` : ["No backup yet", "warn"]],
+        ["import", "Import notes", "note", "From Sticky Notes or any text"], ["data", "Data folder", "folder", "Everything stays on this PC"]]],
+    ];
+  }
+  const hour = (hm) => { const [h, m] = hm.split(":").map(Number); return `${h % 12 || 12}${m ? ":" + pad2(m) : ""} ${h >= 12 ? "PM" : "AM"}`; };
+  function renderIndex() {
+    setHTML($("st-index"), pages().map(([group, rows]) => C.sectionHeader(group) + rows.map(([id, title, icon, now]) => {
+      const [text, tone] = Array.isArray(now) ? now : [now, ""];
+      return `<button type="button" class="c-line" data-st="${id}"><span class="st-i">${ic(icon)}</span><span class="body"><span class="title">${esc(title)}</span><span class="c-meta"><span class="${tone}">${esc(text)}</span></span></span>${ic("right", "c-chev")}</button>`;
+    }).join("")).join(""));
+  }
+  function showPage(id) {
+    if ($("st-body").contains(document.activeElement)) document.activeElement.blur();  // a half-typed field saves first
+    const from = stPage; stPage = id;
+    $("st-index").classList.toggle("hidden", !!id);
+    $("b-settings-back").classList.toggle("hidden", !id);
+    document.querySelectorAll("#st-body [data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== id));
+    const row = pages().flatMap(([, r]) => r).find(([k]) => k === id);
+    $("st-title").textContent = row ? row[1] : "Settings";
+    $("st-body").scrollTop = 0;
+    const back = !id && from && $("st-index").querySelector(`[data-st="${from}"]`);
+    (back || $("st-title")).focus();
+  }
+  $("st-index").addEventListener("click", (e) => { const b = e.target.closest("[data-st]"); if (b) showPage(b.dataset.st); });
+  $("b-settings-back").addEventListener("click", () => showPage(""));
+
   function renderSettings() {
     const st = S.settings;
+    renderIndex();
     $("st-topic").textContent = st.ntfy_topic;
     $("st-phone").checked = st.phone_enabled;
     $("st-hide").checked = st.phone_hide_text;
@@ -1065,16 +1135,16 @@
     $("st-gh-status").textContent = st.github_token_set ? "Using your saved token."
       : st.gh_available ? "Using the GitHub CLI (gh). Make sure you've run: gh auth login" : "Install the GitHub CLI and sign in, or save a token below.";
     $("st-ai").checked = st.ai_enabled;
-    document.querySelectorAll("#st-placement button").forEach((x) => x.classList.toggle("on", x.dataset.placement === (st.placement || "top")));
+    document.querySelectorAll("#st-placement button").forEach((x) => { const on = x.dataset.placement === (st.placement || "top"); x.classList.toggle("on", on); x.setAttribute("aria-pressed", String(on)); });
     $("st-autohide").checked = !!st.island_autohide;
     $("st-autohide-row").classList.toggle("hidden", (st.placement || "top") !== "top");
     if (document.activeElement !== $("st-ai-model")) $("st-ai-model").value = st.ai_model || "";
     const ai = S.ai;
-    $("st-ai-status").textContent = !st.ai_enabled ? "Off" : ai.available
+    $("st-ai-status").textContent = !st.ai_enabled ? "Off" : (S.ai_setup || {}).running ? "Setting it up…" : ai.available
       ? `Ready · ${ai.model}${ai.loaded ? ` · loaded on GPU (${(ai.loaded.vram_mb / 1024).toFixed(1)} GB VRAM)` : " · not in GPU memory right now"}${ai.last_ms ? ` · last answer ${(ai.last_ms / 1000).toFixed(1)} s` : ""}`
-      : `Not ready: ${ai.reason || "unknown"}. Run scripts\\install-ai.ps1`;
+      : `Not ready: ${ai.reason || "unknown"}`;
     if (document.activeElement !== $("st-backup-dir")) $("st-backup-dir").value = st.backup_dir;
-    $("st-backup-last").textContent = S.backup.last_day ? `Last backup: ${S.backup.last_day} · ${S.backup.last_path}` : "No backup yet.";
+    $("st-backup-last").textContent = S.backup.last_day ? `Last one: ${S.backup.last_path}` : "No backup yet.";
     const off = !!S.backup.offsite_dir;
     $("st-offsite-off").classList.toggle("hidden", off);
     $("st-offsite-on").classList.toggle("hidden", !off);
@@ -1086,7 +1156,7 @@
     $("st-hotkey").textContent = S.hotkey.replace(/\b\w/g, (c) => c.toUpperCase());
     $("st-data").textContent = S.data_dir;
     const ps = S.phone_status;
-    $("st-phone-status").textContent = !st.phone_enabled ? "Off" : ps.ok === true ? `Connected · ${ps.scheduled} scheduled` : ps.ok === false ? "Offline, will retry" : "";
+    $("st-phone-status").textContent = !st.phone_enabled ? "" : ps.ok === true ? `Connected · ${ps.scheduled} scheduled` : ps.ok === false ? "Offline, will retry" : "";
   }
   async function loadShellInfo() {
     if (!TAURI) return;
@@ -1119,8 +1189,19 @@
     try { e.target.checked = await TAURI.invoke("set_autostart", { on: e.target.checked }); toastMsg(e.target.checked ? "Starts with Windows" : "Won't start with Windows"); }
     catch (err) { toastMsg(String(err)); }
   });
-  $("b-settings").addEventListener("click", () => { $("settings").classList.remove("hidden"); renderSettings(); loadProfile().catch(() => {}); loadShellInfo(); });
-  $("b-settings-close").addEventListener("click", () => $("settings").classList.add("hidden"));
+  function openSettings(page = "") {
+    stFrom = document.activeElement;
+    $("settings").classList.remove("hidden"); $("pad").inert = true;
+    renderSettings(); stPage = ""; showPage(page);
+    loadProfile().catch(() => {}); loadShellInfo();
+  }
+  function closeSettings() {
+    if ($("settings").contains(document.activeElement)) document.activeElement.blur();
+    $("settings").classList.add("hidden"); $("pad").inert = false;
+    if (stFrom && stFrom.isConnected && stFrom !== document.body) stFrom.focus({ preventScroll: true }); else $("b-more").focus({ preventScroll: true });
+    stFrom = null;
+  }
+  $("b-settings-close").addEventListener("click", closeSettings);
   $("st-phone").addEventListener("change", (e) => api("POST", "/api/settings", { phone_enabled: e.target.checked }).then(() => refresh()));
   $("st-hide").addEventListener("change", (e) => api("POST", "/api/settings", { phone_hide_text: e.target.checked }).then(() => refresh()));
   $("st-track").addEventListener("change", (e) => api("POST", "/api/settings", { tracking_enabled: e.target.checked }).then(() => refresh()));
@@ -1130,12 +1211,6 @@
   });
   $("st-glass-level").addEventListener("input", (e) => applyGlass(true, Number(e.target.value)));
   $("st-glass-level").addEventListener("change", (e) => api("POST", "/api/settings", { glass_intensity: Number(e.target.value) }).then(() => refresh()));
-  $("b-distract-save").addEventListener("click", async () => {
-    await api("POST", "/api/settings", { distractions: $("st-distract").value }); toastMsg("Distractions saved"); refresh();
-  });
-  $("b-work-save").addEventListener("click", async () => {
-    await api("POST", "/api/settings", { work_start: $("st-work-start").value, work_end: $("st-work-end").value }); toastMsg("Work day saved"); refresh();
-  });
   $("st-inbox").addEventListener("change", (e) => api("POST", "/api/inbox", { enabled: e.target.checked }).then(() => refresh()));
   $("b-copy-inbox").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("st-inbox-url").textContent); toastMsg("Link copied"); } catch { toastMsg("Couldn't copy"); }
@@ -1158,9 +1233,6 @@
     refresh();
   });
   $("b-cal-clear").addEventListener("click", async () => { await api("POST", "/api/settings", { calendar_urls: [] }); toastMsg("Calendars disconnected"); refresh(); });
-  $("b-git-save").addEventListener("click", async () => {
-    await api("POST", "/api/settings", { git_roots: $("st-git-roots").value }); toastMsg("Folders saved"); refresh();
-  });
   $("st-github").addEventListener("change", (e) => api("POST", "/api/settings", { github_enabled: e.target.checked }).then(() => refresh()));
   $("b-gh-token").addEventListener("click", async () => {
     const t = $("st-gh-token").value.trim(); if (!t) return toastMsg("Paste a token first");
@@ -1168,7 +1240,6 @@
   });
   $("b-gh-clear").addEventListener("click", async () => { await api("POST", "/api/settings", { github_token: "" }); toastMsg("Token removed"); refresh(); });
   $("st-ai").addEventListener("change", (e) => api("POST", "/api/settings", { ai_enabled: e.target.checked }).then(() => refresh()));
-  $("b-ai-model").addEventListener("click", async () => { await api("POST", "/api/settings", { ai_model: $("st-ai-model").value.trim() }); toastMsg("Model saved"); refresh(); });
   $("b-ai-unload").addEventListener("click", async () => {
     try { await api("POST", "/api/ai/unload"); toastMsg("GPU memory freed"); } catch (e) { toastMsg(e.message); }
     refresh();
@@ -1207,9 +1278,6 @@
   });
   $("b-restore").addEventListener("click", () => M.openRestore());
 
-  $("b-backup-save").addEventListener("click", async () => {
-    await api("POST", "/api/settings", { backup_dir: $("st-backup-dir").value }); toastMsg("Backup folder saved"); refresh();
-  });
   $("b-backup").addEventListener("click", async () => {
     try { const r = await api("POST", "/api/backup/now"); toastMsg("Backed up to " + r.path); refresh(); }
     catch (e) { toastMsg("Backup failed: " + e.message); }
@@ -1225,15 +1293,24 @@
   // --------------------------------------------------------------- footer
   function renderFooter() {
     const ai = S.ai;
-    $("f-ai").className = "dot " + (!ai.enabled ? "" : ai.available ? "ok" : "err");
-    $("f-ai").title = ai.available ? `Local AI ready (${ai.model})` : `Local AI: ${ai.reason || "off"}`;
-    $("f-ai-text").textContent = !ai.enabled ? "AI off ·" : ai.available ? (ai.busy && ai.busy.length ? "AI working… ·" : "AI ·") : "AI not ready ·";
+    const busy = ai.available && ai.busy && ai.busy.length;
+    $("f-ai").className = "dot " + (!ai.enabled ? "" : busy ? "busy" : ai.available ? "ok" : "err");
+    $("f-ai-text").textContent = !ai.enabled ? "AI off" : busy ? "AI working…" : ai.available ? "AI on" : "AI not ready";
+    $("f-ai-text").title = ai.available ? `Local AI ready (${ai.model})` : `Local AI: ${ai.reason || "off"}`;
     const st = S.settings; const ps = S.phone_status;
-    const dot = $("f-phone");
-    dot.className = "dot " + (!st.phone_enabled ? "" : ps.ok === true ? "ok" : ps.ok === false ? "err" : "");
-    const phone = !st.phone_enabled ? "Phone push off" : ps.ok === false ? "Phone offline, retrying" : `Phone: ${ps.scheduled} scheduled`;
-    $("f-text").textContent = `${phone} · ${S.hotkey.replace(/\b\w/g, (c) => c.toUpperCase())} to capture`;
+    $("f-phone").className = "dot " + (!st.phone_enabled ? "" : ps.ok === true ? "ok" : ps.ok === false ? "err" : "");
+    $("f-text").textContent = !st.phone_enabled ? "Phone push off" : ps.ok === false ? "Phone offline" : `Phone: ${ps.scheduled} scheduled`;
+    const last = S.backup && S.backup.last_day;
+    let b = "No backup yet";
+    if (last) {
+      const days = Math.round((new Date(isoDay(0)) - new Date(last)) / 86400000);
+      b = days <= 0 ? "Backed up today" : days === 1 ? "Backed up yesterday" : `Backed up ${days} days ago`;
+    }
+    $("f-backup").textContent = b;
+    $("f-backup").title = S.backup && S.backup.last_path ? S.backup.last_path : "";
+    renderCapHint();
   }
+
 
   // ------------------------------------------------------- snack + undo
   let snackTimer;
@@ -1254,7 +1331,7 @@
   // ------------------------------------------------------------ exports
   window.M = Object.assign(window.M || { tabs: {} }, {
     api, esc, dur, clock, whenLabel, ago, setHTML, toastMsg, showUndo, refresh, switchTab, aiOn, startFocus,
-    state: () => S, pad2,
+    state: () => S, pad2, isoDay, waitingRow, openSettings,
   });
   window.margin = {
     refresh,
@@ -1262,6 +1339,7 @@
     voiceKey(on) { voiceToggle(!!on, true); },
     onMode(mode) {
       document.body.dataset.mode = mode;
+      $("b-pin").setAttribute("aria-pressed", String(mode === "docked"));
       if (mode === "peek" || mode === "docked") api("POST", "/api/ai/warm").catch(() => {});  // load the model while you type
     },
   };

@@ -32,6 +32,23 @@ def test_followups_flag_silent_leads():
     assert [f["name"] for f in crm.followups(s)] == ["Old lead"]
 
 
+def test_waiting_lists_every_open_lead_oldest_first():
+    s = store()
+    now = int(time.time())
+    old = s.insert("clients", {"name": "Daniel", "company": "Brightpath", "stage": "proposal"})
+    crm.add_event(s, old["id"], "proposal", "Sent proposal", ts=now - 6 * 86400)
+    booked = s.insert("clients", {"name": "Tom", "company": "Ledgerly", "stage": "call"})
+    crm.add_event(s, booked["id"], "call", "Intro call", ts=now - 2 * 86400)
+    s.add_task("Follow up with Tom (Ledgerly)", due_at=now + 86400, remind_at=now + 86400)
+    s.x("UPDATE tasks SET client_id=? WHERE title LIKE 'Follow up with Tom%'", (booked["id"],))
+    s.insert("clients", {"name": "Won", "stage": "won"})
+    w = crm.waiting(s)
+    assert [x["name"] for x in w] == ["Daniel", "Tom"]
+    assert w[0]["last_kind"] == "Proposal sent" and w[0]["needs_followup"] and not w[0]["booked"]
+    assert w[0]["nudge_at"] == w[0]["last_contact"] + 4 * 86400
+    assert w[1]["booked"]["title"].startswith("Follow up with Tom") and not w[1]["needs_followup"]
+
+
 def test_lead_suggestions_from_activity():
     s = store()
     now = int(time.time())
@@ -86,6 +103,10 @@ def test_prompt_versions():
     assert p2["version"] == 2 and p2["name"] == "Summarizer v2"
     assert [v["version"] for v in toolkit.prompt_versions(s, p["id"])] == [2, 1]
     assert toolkit.render_prompt("Hi {{input}}!", "Sam") == "Hi Sam!"
+    s.soft_delete("prompts", p["id"])
+    assert s.rows("prompts") == []
+    s.soft_delete("prompts", p["id"], undo=True)  # Undo brings it back with its versions
+    assert len(s.rows("prompts")) == 1 and len(toolkit.prompt_versions(s, p["id"])) == 2
 
 
 def test_reading_suggestions():
@@ -95,3 +116,86 @@ def test_reading_suggestions():
         (now - 900, now, "active", "chrome.exe", "Chrome", "[2405.01234] Better RAG with Small Models - Google Chrome"))
     sug = toolkit.reading_suggestions(s)
     assert sug and sug[0]["title"] == "[2405.01234] Better RAG with Small Models"
+
+
+def app():
+    from margin.modules_api import ModulesMixin
+
+    class App(ModulesMixin):
+        _lead_cache = (0.0, [])
+
+        def changed(self):
+            pass
+
+    a = App()
+    a.store = store()
+    return a
+
+
+def test_booked_followup_beats_an_undated_task():
+    s = store()
+    c = s.insert("clients", {"name": "Tom", "stage": "call"})
+    undated = s.add_task("Read Tom's brief")
+    dated = s.add_task("Call Tom", due_at=int(time.time()) + 86400, remind_at=int(time.time()) + 86400)
+    for t in (undated, dated):
+        s.x("UPDATE tasks SET client_id=? WHERE id=?", (c["id"], t["id"]))
+    assert crm.waiting(s)[0]["booked"]["title"] == "Call Tom"
+
+
+def test_clients_overview_has_unpaid_invoices_and_waiting_leads():
+    a = app()
+    won = a.store.insert("clients", {"name": "Hannah", "company": "Northwind", "stage": "won"})
+    a.store.insert("clients", {"name": "Lina", "stage": "messaged"})
+    for i, (status, due) in enumerate([("sent", 200), ("sent", 100), ("paid", 50), ("draft", 10)]):
+        a.store.insert("invoices", {"client_id": won["id"], "number": f"INV-{i}", "issued_at": 1, "due_at": due, "status": status,
+                                    "currency": "USD", "lines": "[]", "total": 10, "notes": ""})
+    d = a.clients_overview()
+    by_name = {c["name"]: c for c in d["clients"]}
+    assert by_name["Hannah"]["unpaid"]["n"] == 2 and by_name["Hannah"]["unpaid"]["due_at"] == 100
+    assert by_name["Lina"]["unpaid"] is None
+    assert [w["name"] for w in d["waiting"]] == ["Lina"]
+
+
+def test_milestone_and_hour_rule_deletes_can_be_undone():
+    a = app()
+    c = a.store.insert("clients", {"name": "Omar", "stage": "won", "billing": "fixed"})
+    m = a.milestone_add(c["id"], {"title": "Deposit", "amount": 500})
+    r = a.store.insert("hour_rules", {"client_id": c["id"], "words": "shopai"})
+    a.milestone_delete(m["id"])
+    a.hour_rule_delete(r["id"])
+    d = a.client_detail(c["id"])
+    assert d["billing"]["milestones"] == [] and d["rules"] == []
+    a.milestone_delete(m["id"], undo=True)
+    a.hour_rule_delete(r["id"], undo=True)
+    d = a.client_detail(c["id"])
+    assert [x["title"] for x in d["billing"]["milestones"]] == ["Deposit"] and len(d["rules"]) == 1
+
+
+def test_earnings_never_add_different_currencies():
+    s = store()
+    now = int(time.time())
+    for amount, cur in ((100, "USD"), (50, "usd"), (5000, "PKR")):
+        s.insert("payments", {"ts": now, "amount": amount, "fee": 0, "currency": cur, "note": ""})
+    e = crm.earnings(s, currency="USD")
+    assert e["this_month"] == 150 and e["also"]["this_month"] == {"PKR": 5000}
+    assert e["months"][-1]["total"] == 150 and e["last_month"] == 0 and e["also"]["last_month"] == {}
+
+
+def test_coming_in_has_each_unpaid_invoice_once_and_what_has_no_invoice():
+    from margin import billing
+
+    a = app()
+    a.profile = lambda: {"currency": "USD", "home_currency": ""}
+    a._target_rate = lambda: 0
+    fixed = a.store.insert("clients", {"name": "Hannah", "stage": "won", "billing": "fixed", "value": 1000, "currency": "USD"})
+    m1 = a.milestone_add(fixed["id"], {"title": "Deposit", "amount": 400})
+    m2 = a.milestone_add(fixed["id"], {"title": "Delivery", "amount": 600})
+    sent = billing.invoice_milestone(a.store, m1["id"])
+    billing.invoice_milestone(a.store, m2["id"])  # stays a draft
+    a.store.update("invoices", sent["id"], {"status": "sent"})
+    a.store.insert("clients", {"name": "RemoteCo", "stage": "won", "billing": "salary", "monthly_amount": 90000, "currency": "PKR"})
+    d = a.desk()
+    rows = {(x["client"], x["amount"], x["invoice"]) for x in d["coming_in"]}
+    assert rows == {("Hannah", 400, sent["id"]), ("Hannah", 600, None), ("RemoteCo", 90000, None)}
+    assert d["coming_by"] == {"USD": 1000, "PKR": 90000}
+    assert d["chart"]["currency"] == "USD" and len(d["chart"]["months"]) == 6 and d["home"] is None

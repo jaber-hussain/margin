@@ -54,10 +54,12 @@ def seed(app) -> None:
              ("Real estate agent bot", "", "upwork", "found", 1, 900, "LangChain agent that answers listing questions."),
              ("Mei", "Studio Nine", "referral", "replied", 1, 1200, "Image tagging pipeline."),
              ("Tom", "Ledgerly", "upwork", "call", 2, 3000, "Invoice extraction with an LLM.")]
+    lead_ids = {}
     for name, company, source, stage, ago_days, value, need in leads:
         c = client(name=name, company=company, source=source, stage=stage, value=value, notes=need)
         crm.add_event(s, c["id"], {"messaged": "message", "proposal": "proposal", "replied": "reply", "call": "call"}.get(stage, "note"),
                       need, ts=at(-ago_days, 11))
+        lead_ids[name] = c["id"]
     client(name="Kevin", company="Quickcart", source="upwork", stage="lost", value=600, notes="Went with a cheaper offer.")
 
     # milestones, invoices, payments
@@ -96,7 +98,7 @@ def seed(app) -> None:
          planned_day=today_iso, plan_order=1, estimate_min=60)
     task("Fix the Tellajob login redirect", planned_day=today_iso, plan_order=0, estimate_min=90, doing=1, client=pk["id"])
     task("Write the ShopAI launch checklist", planned_day=today_iso, plan_order=2, estimate_min=45, client=sa["id"])
-    task("Call Daniel about the Brightpath proposal", due=at(1, 11), remind=at(1, 11))
+    task("Call Daniel about the Brightpath proposal", due=at(1, 11), remind=at(1, 11), client=lead_ids["Daniel"])
     task("Update portfolio with the ShopAI case study", due=at(2, 10))
     task("Renew the domain for jaber.dev", due=at(5, 12))
     task("Read the new embeddings paper")

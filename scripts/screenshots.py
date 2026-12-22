@@ -4,7 +4,7 @@
     2. .venv\\Scripts\\python.exe scripts\\screenshots.py <folder>
 
 Uses Microsoft Edge in the background through its DevTools protocol (needs the test-only websocket-client).
-Each screen is captured at the pad's size (380 px wide, 2x) and at its full length, scrolled parts included.
+Each screen is captured at the pad's size (420 px wide, 2x; the Board 760) and at its full length, scrolled parts included.
 """
 
 from __future__ import annotations
@@ -12,11 +12,14 @@ from __future__ import annotations
 import base64
 import json
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -24,16 +27,14 @@ import websocket
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 APP = "http://127.0.0.1:47823/"
-WIDTH, HEIGHT, SCALE = 380, 760, 2
+WIDTH, HEIGHT, SCALE = 420, 720, 2
+WIDE = {"04-tasks-board"}  # the Board draws the pad 760 px wide
 DEMO_NOW = datetime(2026, 12, 17, 16, 20).astimezone().timestamp() * 1000
-
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "screens")
-OUT.mkdir(parents=True, exist_ok=True)
 
 
 class Tab:
     def __init__(self, ws_url: str):
-        self.ws = websocket.create_connection(ws_url, timeout=60, suppress_origin=True)
+        self.ws = websocket.create_connection(ws_url, timeout=25, suppress_origin=True)
         self.n = 0
 
     def call(self, method: str, **params):
@@ -55,23 +56,23 @@ class Tab:
     def size(self, w: int, h: int, scale: int = SCALE):
         self.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=scale, mobile=False)
 
-    def shot(self, path: Path, full: bool = True):
-        if full:
-            extra = self.js("""
-              let extra = 0;
-              for (const el of document.querySelectorAll('*')) {
-                const st = getComputedStyle(el);
-                if (/(auto|scroll)/.test(st.overflowY) && el.clientHeight > 0 && el.offsetParent !== null)
-                  extra = Math.max(extra, el.scrollHeight - el.clientHeight);
-              }
-              return extra;""") or 0
-            self.size(WIDTH, HEIGHT + int(extra))
-            time.sleep(0.6)
+    def shot(self, path: Path, width: int = WIDTH):
+        self.size(width, HEIGHT)
+        time.sleep(0.2)
+        extra = self.js("""
+          let extra = 0;
+          for (const el of document.querySelectorAll('*')) {
+            const st = getComputedStyle(el);
+            if (/(auto|scroll)/.test(st.overflowY) && el.clientHeight > 0 && el.offsetParent !== null && el.tagName !== 'TEXTAREA')
+              extra = Math.max(extra, el.scrollHeight - el.clientHeight);
+          }
+          return extra;""") or 0
+        self.size(width, HEIGHT + int(extra))
+        time.sleep(0.5)
         data = self.call("Page.captureScreenshot", format="png")["data"]
         path.write_bytes(base64.b64decode(data))
-        if full:
-            self.size(WIDTH, HEIGHT)
-            time.sleep(0.3)
+        self.size(WIDTH, HEIGHT)
+        time.sleep(0.2)
         print("saved", path.name, flush=True)
 
 
@@ -79,89 +80,129 @@ def wait(t=0.8):
     time.sleep(t)
 
 
+CLIENT = "const c=(await M.api('GET','/api/clients')).clients.find(x=>x.company==='%s'); await M.openClient(c.id);"
+CLICK = "await new Promise(r=>setTimeout(r,700)); document.querySelector('%s').click();"
 SCREENS = [
-    ("01-today", "M.switchTab('today'); window.scrollTo(0,0);"),
-    ("02-tasks-list", "M.planner.state.view='list'; M.switchTab('tasks'); await M.refresh();"),
-    ("03-tasks-plan-day", "M.planner.state.view='plan'; M.switchTab('tasks'); await M.refresh();"),
-    ("04-tasks-week", "M.planner.state.view='week'; M.switchTab('tasks'); await M.refresh();"),
-    ("05-tasks-board", "M.planner.state.view='board'; M.switchTab('tasks'); await M.refresh(); await new Promise(r=>setTimeout(r,600)); await M.refresh();"),
-    ("06-notes", "M.planner.state.view='list'; M.switchTab('notes');"),
-    ("07-your-day-timeline", "M.switchTab('day');"),
-    ("08-clients-pipeline", "M.switchTab('clients');"),
-    ("09-clients-won", "M.switchTab('clients'); await new Promise(r=>setTimeout(r,500)); document.querySelector('[data-c=view][data-v=clients]').click();"),
-    ("10-client-retainer-detail", "M.switchTab('clients'); const c=(await M.api('GET','/api/clients')).clients.find(x=>x.company==='Pumpkindeal'); await M.openClient(c.id);"),
-    ("11-client-fixed-project-milestones", "const c=(await M.api('GET','/api/clients')).clients.find(x=>x.company==='ShopAI'); await M.openClient(c.id);"),
-    ("12-client-edit-form", "const c=(await M.api('GET','/api/clients')).clients.find(x=>x.company==='Pumpkindeal'); await M.openClient(c.id); await new Promise(r=>setTimeout(r,500)); document.querySelector('#modal-body [data-x=edit]').click();"),
-    ("13-money", "M.switchTab('money');"),
-    ("14-invoice", "M.switchTab('money'); await new Promise(r=>setTimeout(r,800)); document.querySelector('#v-money [data-m=inv]').click();"),
+    ("01-today", "M.switchTab('today');"),
+    ("02-tasks-list", "M.planner.state.view='list'; M.switchTab('tasks'); await M.refresh(true);"),
+    ("03-tasks-plan", "M.planner.state.view='plan'; M.switchTab('tasks'); await M.refresh(true);"),
+    ("04-tasks-board", "M.planner.state.view='board'; M.switchTab('tasks'); await M.refresh(true); await new Promise(r=>setTimeout(r,600)); await M.refresh(true);"),
+    ("05-notes", "M.planner.state.view='list'; M.switchTab('notes');"),
+    ("06-time", "M.switchTab('day');"),
+    ("07-clients-leads", "M.switchTab('clients');" + CLICK % "[data-cview=leads]"),
+    ("08-clients-clients", "M.switchTab('clients');" + CLICK % "[data-cview=clients]"),
+    ("09-client-retainer", "M.switchTab('clients');" + CLIENT % "Pumpkindeal"),
+    ("10-client-fixed-project", CLIENT % "ShopAI"),
+    ("11-client-edit-form", CLIENT % "Pumpkindeal" + CLICK % "#modal-body [data-x=edit]"),
+    ("12-money", "M.switchTab('money');" + CLICK % "[data-mview=overview]"),
+    ("13-money-invoices", "M.switchTab('money');" + CLICK % "[data-mview=invoices]"),
+    ("14-invoice", "M.switchTab('money');" + CLICK % "[data-mview=invoices]" + CLICK % "#v-money [data-m=inv]"),
     ("15-weekly-report", "await M.openWeekly();"),
-    ("16-meeting-notes", "const d=await M.api('GET','/api/activity?day='+new Date().toISOString().slice(0,10)); await M.openMeeting(d.notes_meetings[0].id);"),
-    ("17-tools", "M.switchTab('tools');"),
-    ("18-settings", "document.querySelector('[title=Settings]').click();"),
+    ("16-call-notes", "await M.openMeeting(1);"),
+    ("17-tools", "M.switchTab('tools');" + CLICK % "[data-tsub=prompts]"),
+    ("18-settings", "M.openSettings();"),
+    ("19-settings-appearance", "M.openSettings('look');"),
+    ("20-restore", "await M.openRestore();"),
 ]
+GLASS = "document.documentElement.classList.add('glass'); document.documentElement.style.setProperty('--glass-a', '%s');"
 
 
 def close_overlays(tab: Tab):
-    tab.js("document.getElementById('modal-close')?.click(); const s=document.getElementById('settings'); if (s && !s.classList.contains('hidden')) s.classList.add('hidden'); window.scrollTo(0,0);")
+    tab.js("if (!document.getElementById('modal').classList.contains('hidden')) document.getElementById('modal-close').click();"
+           "if (!document.getElementById('settings').classList.contains('hidden')) document.getElementById('b-settings-close').click();"
+           "document.activeElement && document.activeElement.blur();")
 
 
-def run(tab: Tab, theme: str):
-    tab.js(f"await M.api('POST','/api/settings',{{theme:'{theme}'}});")
+def open_app(tab: Tab, theme: str):
+    """Load the pad on the sample afternoon. The theme is set on the page only, so two tabs can run side by side."""
+    tab.call("Page.enable")
+    tab.call("Runtime.enable")
+    offset = DEMO_NOW - time.time() * 1000
+    tab.call("Page.addScriptToEvaluateOnNewDocument", source=f"""
+      (() => {{ const OFF = {offset}; const R = Date;
+        class D extends R {{ constructor(...a) {{ a.length ? super(...a) : super(R.now() + OFF); }} static now() {{ return R.now() + OFF; }} }}
+        window.Date = D;
+        addEventListener('blur', (e) => {{ if (e.target === window) e.stopImmediatePropagation(); }}, true);  // or the pad folds away
+        window.EventSource = class {{ close() {{}} }};  // live updates hold a connection each; a browser allows six
+      }})();""")
+    tab.size(WIDTH, HEIGHT)
     tab.call("Page.navigate", url=APP)
     wait(3)
-    for name, code in SCREENS:
+    tab.js(f"document.documentElement.dataset.theme = '{theme}';")
+
+
+def run(tab: Tab, theme: str, out: Path, screens: list, island: bool):
+    open_app(tab, theme)
+    for name, code in screens:
         close_overlays(tab)
-        wait(0.3)
+        wait(0.2)
         tab.js(code)
-        wait(1.4)
-        tab.shot(OUT / f"{name}-{theme}.png")
+        wait(1.2)
+        tab.shot(out / f"{name}-{theme}.png", 760 if name in WIDE else WIDTH)
+    if not island:
+        return
     close_overlays(tab)
     # the island at the top of the screen, and the auto-hide handle
-    for name, mode, (w, h) in (("19-island", "strip", (240, 30)), ("20-island-autohide-handle", "tucked", (240, 5))):
+    for name, mode, (w, h) in (("21-island", "strip", (240, 30)), ("22-island-autohide-handle", "tucked", (240, 5))):
+        tab.size(w, h, 4)
         tab.js(f"document.documentElement.dataset.placement='top'; document.body.dataset.mode='{mode}'; "
                "document.documentElement.style.background = 'linear-gradient(90deg,#6b8cae,#9fb4c7)';")
-        tab.size(w, h, 4)
-        wait(0.8)
+        wait(0.6)
+        tab.js(f"document.body.dataset.mode='{mode}';")
         data = tab.call("Page.captureScreenshot", format="png")["data"]
-        (OUT / f"{name}-{theme}.png").write_bytes(base64.b64decode(data))
+        (out / f"{name}-{theme}.png").write_bytes(base64.b64decode(data))
         print("saved", f"{name}-{theme}.png", flush=True)
-    tab.js("document.body.dataset.mode='peek'; document.documentElement.style.background='';")
-    tab.size(WIDTH, HEIGHT)
 
 
-def main():
+@contextmanager
+def browser():
+    """Edge in the background; gives a function that opens a new tab."""
     prof = Path(tempfile.mkdtemp(prefix="margin-shots-"))
-    edge = subprocess.Popen([EDGE, "--headless=new", "--remote-debugging-port=9333", f"--user-data-dir={prof}",
+    with socket.socket() as s:  # a free port, so two scripts can run side by side
+        s.bind(("127.0.0.1", 0))
+        base = f"127.0.0.1:{s.getsockname()[1]}"
+    edge = subprocess.Popen([EDGE, "--headless=new", f"--remote-debugging-port={base.split(':')[1]}", f"--user-data-dir={prof}",
                              "--no-first-run", "--hide-scrollbars", "about:blank"])
+
+    def new_tab() -> Tab:
+        req = urllib.request.Request(f"http://{base}/json/new?about:blank", method="PUT")
+        return Tab(json.loads(urllib.request.urlopen(req, timeout=5).read())["webSocketDebuggerUrl"])
     try:
         for _ in range(40):
             try:
-                pages = json.loads(urllib.request.urlopen("http://127.0.0.1:9333/json", timeout=2).read())
-                page = next(p for p in pages if p.get("type") == "page")
+                urllib.request.urlopen(f"http://{base}/json", timeout=2).read()
                 break
-            except (OSError, StopIteration, ValueError):
+            except OSError:
                 time.sleep(0.5)
-        tab = Tab(page["webSocketDebuggerUrl"])
-        tab.call("Page.enable")
-        tab.call("Runtime.enable")
-        offset = DEMO_NOW - time.time() * 1000
-        tab.call("Page.addScriptToEvaluateOnNewDocument", source=f"""
-          (() => {{ const OFF = {offset}; const R = Date;
-            class D extends R {{ constructor(...a) {{ a.length ? super(...a) : super(R.now() + OFF); }} static now() {{ return R.now() + OFF; }} }}
-            window.Date = D; }})();""")
-        tab.size(WIDTH, HEIGHT)
-        tab.call("Page.navigate", url=APP)
-        wait(3)
-        for theme in ("light", "dark"):
-            run(tab, theme)
-        tab.js("await M.api('POST','/api/settings',{theme:'light'});")
+        yield new_tab
     finally:
-        edge.terminate()
+        # msedge.exe hands over to other processes, so ending the one we started is not enough: ask the browser to close
         try:
-            edge.wait(10)
-        except subprocess.TimeoutExpired:
+            info = json.loads(urllib.request.urlopen(f"http://{base}/json/version", timeout=3).read())
+            Tab(info["webSocketDebuggerUrl"]).call("Browser.close")
+        except (OSError, ValueError, websocket.WebSocketException):
             edge.kill()
+        time.sleep(1)
         shutil.rmtree(prof, ignore_errors=True)
+
+
+def fix_theme():
+    """The saved theme must not be "system", or the page would keep putting it back."""
+    html = urllib.request.urlopen(APP, timeout=10).read().decode()
+    token = html.split('MARGIN_TOKEN = "')[1].split('"')[0]
+    urllib.request.urlopen(urllib.request.Request(APP + "api/settings", data=b'{"theme": "light"}', method="POST",
+                                                  headers={"Content-Type": "application/json", "X-Margin-Token": token}), timeout=10)
+
+
+def main():
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else "screens")
+    out.mkdir(parents=True, exist_ok=True)
+    fix_theme()
+    with browser() as new_tab, ThreadPoolExecutor(4) as pool:
+        jobs = [pool.submit(run, new_tab(), theme, out, part, island) for theme in ("light", "dark")
+                for part, island in ((SCREENS[:11], False), (SCREENS[11:], True))]
+        for j in jobs:
+            j.result()
     print("SHOTS_DONE")
 
 

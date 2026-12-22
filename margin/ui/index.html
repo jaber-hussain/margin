@@ -13,10 +13,14 @@
   })();
 </script>
 <link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/css/components.css">
+<link rel="stylesheet" href="/css/screens.css">
 <script>window.MARGIN_TOKEN = "__MARGIN_TOKEN__";</script>
 </head>
-<body data-mode="strip">
+<body data-mode="strip" data-tab="today">
 
 <!-- ============ ISLAND (top placement, collapsed) ============ -->
 <aside id="island" aria-label="Margin" title="Open Margin">
@@ -29,7 +33,7 @@
 <!-- ============ STRIP (thin bar) ============ -->
 <aside id="strip" aria-label="Margin strip">
   <button class="s-logo" id="s-open" title="Open pad"><img src="/icon.png" alt="Margin"></button>
-  <button class="s-btn" id="s-capture" title="Quick capture" data-ic="plus"></button>
+  <button class="s-btn" id="s-capture" title="Quick capture" aria-label="Quick capture" data-ic="plus"></button>
   <div class="s-badge alert hidden" id="s-alerts" title="Reminders ringing"></div>
   <div class="s-stat" id="s-today" title="Due today"><span class="n">0</span><span class="l">today</span></div>
   <div class="s-stat" id="s-active" title="Active time today"><span class="n">0m</span><span class="l">active</span></div>
@@ -40,70 +44,60 @@
 
 <!-- ============ PAD (open) ============ -->
 <main id="pad">
-  <header class="top">
-    <div class="when">
-      <div class="day" id="h-day"></div>
-      <div class="time" id="h-time"></div>
+  <header class="app-header">
+    <div class="ah-text">
+      <div class="ah-date" id="h-day"></div>
+      <h1 class="ah-title" id="h-title">Today</h1>
     </div>
-    <div class="top-actions">
-      <button class="icon" id="b-theme" title="Theme"></button>
-      <button class="icon" id="b-settings" title="Settings" data-ic="sliders"></button>
-      <button class="icon" id="b-pin" title="Keep open (pin)" data-ic="pin"></button>
-      <button class="icon" id="b-collapse" title="Collapse to strip" data-ic="collapse"></button>
+    <div class="ah-actions">
+      <button type="button" class="c-icon-btn" id="b-theme" aria-label="Theme"></button>
+      <button type="button" class="c-icon-btn" id="b-pin" aria-label="Keep on top" title="Keep on top" aria-pressed="false" data-ic="pin"></button>
+      <button type="button" class="c-icon-btn" id="b-collapse" aria-label="Collapse" title="Collapse (Esc)" data-ic="collapse"></button>
     </div>
   </header>
 
-  <section class="capture">
-    <div class="cap-line" data-ic="plus"><textarea id="cap" rows="1" placeholder="Capture, ask with ?, search with /" spellcheck="true"></textarea></div>
-    <div class="cap-row">
-      <div class="kinds" id="kinds">
-        <button data-kind="note">Note</button>
-        <button data-kind="task">Task</button>
-        <button data-kind="reminder">Reminder</button>
-      </div>
-      <button class="mic-btn hidden" id="b-mic" title="Speak instead of typing (or hold Ctrl+Alt+R anywhere)"></button>
-      <div class="cap-hint" id="cap-hint"><kbd>↵</kbd> save <kbd>Tab</kbd> type</div>
+  <section class="capture-bar" aria-label="Capture">
+    <div class="cb-line" data-ic="plus">
+      <textarea id="cap" rows="1" aria-label="Capture a note, task or reminder" placeholder="Capture… ? to ask, / to search" spellcheck="true"></textarea>
+      <button type="button" class="mic-btn hidden" id="b-mic" title="Speak instead of typing (or hold Ctrl+Alt+R anywhere)"></button>
+      <span class="cb-hint" id="cap-hint"></span>
     </div>
-    <div class="cap-preview hidden" id="cap-preview"></div>
+    <div class="cap-preview hidden" id="cap-preview" aria-live="polite"></div>
   </section>
 
-  <section class="answer hidden" id="answer">
-    <div class="q" id="answer-q"></div>
-    <div class="a" id="answer-a"></div>
-    <div class="row gap">
-      <button class="small" id="b-answer-copy" data-ic="copy">Copy</button>
-      <button class="small" id="b-answer-note" data-ic="note">Save as note</button>
-      <button class="small ghost" id="b-answer-close" data-ic="x">Close</button>
-      <span class="muted tiny" id="answer-meta"></span>
-    </div>
-  </section>
-
-  <section id="aisetup"></section>
-  <section id="meeting-bar"></section>
-  <section id="focus"></section>
-  <section id="brief"></section>
-  <section id="weekly"></section>
-  <section id="alerts"></section>
-
-  <nav class="tabs" id="tabs">
-    <button data-tab="today" class="on" title="Today" data-ic="sun"><span class="lbl">Today</span></button>
-    <button data-tab="tasks" title="Tasks" data-ic="tasks"><span class="lbl">Tasks</span></button>
-    <button data-tab="notes" title="Notes" data-ic="note"><span class="lbl">Notes</span></button>
-    <button data-tab="day" title="Your day" data-ic="clock"><span class="lbl">Day</span></button>
-    <button data-tab="clients" title="Clients" data-ic="users"><span class="lbl">Clients</span><span class="badge hidden"></span></button>
-    <button data-tab="money" title="Money" data-ic="wallet"><span class="lbl">Money</span></button>
-    <button data-tab="tools" title="Tools" data-ic="tools"><span class="lbl">Tools</span></button>
+  <nav class="tab-bar" id="tabs" aria-label="Sections">
+    <button type="button" data-tab="today" class="on" aria-current="page">Today</button>
+    <button type="button" data-tab="tasks">Tasks</button>
+    <button type="button" data-tab="notes">Notes</button>
+    <button type="button" data-tab="day">Time</button>
+    <button type="button" data-tab="clients">Clients<span class="badge hidden"></span></button>
+    <button type="button" class="tb-more" id="b-more" aria-label="More: Money, Tools, Settings" title="Money, Tools, Settings" aria-haspopup="menu" aria-expanded="false" data-ic="more"></button>
   </nav>
 
   <div class="scroll" id="scroll">
+    <div id="banners">
+      <section id="alerts"></section>
+      <section id="focus"></section>
+      <section id="meeting-bar"></section>
+      <section class="an hidden" id="answer" aria-live="polite">
+        <div class="an-h"><span id="answer-q"></span><button type="button" class="c-icon-btn" id="b-answer-close" aria-label="Close" title="Close" data-ic="x"></button></div>
+        <div class="an-a" id="answer-a"></div>
+        <div class="an-f" id="answer-f">
+          <button type="button" class="c-btn c-btn-secondary c-h28" id="b-answer-copy" data-ic="copy">Copy</button>
+          <button type="button" class="c-btn c-btn-secondary c-h28" id="b-answer-note" data-ic="note">Save as note</button>
+          <span id="answer-meta"></span>
+        </div>
+      </section>
+      <section id="aisetup"></section>
+    </div>
     <section class="view" id="v-today"></section>
     <section class="view hidden" id="v-tasks"></section>
     <section class="view hidden" id="v-notes">
-      <div class="notes-bar">
-        <input id="note-search" placeholder="Search notes" type="search">
-        <button class="small" id="b-new-note" data-ic="plus">New</button>
+      <div class="c-find">
+        <input id="note-search" class="c-input" placeholder="Search notes" aria-label="Search notes" type="search">
+        <button type="button" class="c-btn c-btn-secondary c-h32" id="b-new-note" data-ic="plus">Note</button>
       </div>
-      <div class="notes" id="notes"></div>
+      <div id="notes"></div>
     </section>
     <section class="view hidden" id="v-day"></section>
     <section class="view hidden" id="v-clients"></section>
@@ -111,190 +105,234 @@
     <section class="view hidden" id="v-tools"></section>
   </div>
 
-  <footer class="foot">
-    <span id="f-ai" class="dot" title="Local AI"></span>
-    <span id="f-ai-text"></span>
-    <span id="f-phone" class="dot"></span>
-    <span id="f-text"></span>
+  <footer class="status-footer">
+    <span id="f-ai" class="dot"></span><span id="f-ai-text"></span>
+    <span class="sf-sep" aria-hidden="true">·</span>
+    <span id="f-phone" class="dot"></span><span id="f-text"></span>
+    <span class="sf-right" id="f-backup"></span>
   </footer>
 </main>
 
-<!-- ============ SETTINGS ============ -->
-<div class="sheet hidden" id="settings">
+<!-- ============ SETTINGS: a list of pages; app.js fills the list and shows one page at a time ============ -->
+<div class="sheet hidden" id="settings" role="dialog" aria-modal="true" aria-labelledby="st-title">
   <div class="sheet-head">
-    <h2>Settings</h2>
-    <button class="icon" id="b-settings-close" title="Close" data-ic="x"></button>
+    <div class="st-head">
+      <button type="button" class="c-icon-btn hidden" id="b-settings-back" title="All settings" aria-label="Back to all settings" data-ic="left"></button>
+      <h2 id="st-title" tabindex="-1">Settings</h2>
+    </div>
+    <button type="button" class="c-icon-btn" id="b-settings-close" title="Close" aria-label="Close" data-ic="x"></button>
   </div>
-  <div class="sheet-body">
-    <h3 data-ic="palette">Appearance</h3>
-    <div class="seg theme-seg" id="st-theme">
-      <button data-theme-pref="system" data-ic="monitor">System</button>
-      <button data-theme-pref="light" data-ic="sun">Light</button>
-      <button data-theme-pref="dark" data-ic="moon">Dark</button>
-    </div>
-    <p class="muted tiny">System follows Windows (Settings → Personalization → Colors → app mode).</p>
-    <div class="field" style="margin-top:12px">Position
-      <div class="seg theme-seg" id="st-placement">
-        <button data-placement="top">Top island</button>
-        <button data-placement="right">Right edge</button>
-        <button data-placement="left">Left edge</button>
+  <div class="sheet-body" id="st-body">
+    <div id="st-index"></div>
+
+    <section class="hidden" data-page="look">
+      <div class="c-sec"><h3 class="c-sec-t" id="st-l-theme">Theme</h3></div>
+      <div class="c-seg" id="st-theme" role="group" aria-labelledby="st-l-theme">
+        <button type="button" data-theme-pref="system" data-ic="monitor">System</button>
+        <button type="button" data-theme-pref="light" data-ic="sun">Light</button>
+        <button type="button" data-theme-pref="dark" data-ic="moon">Dark</button>
       </div>
-    </div>
-    <label class="row" id="st-autohide-row"><input type="checkbox" id="st-autohide"> Auto-hide the island (it appears when your mouse touches the top edge)</label>
-    <label class="row"><input type="checkbox" id="st-glass"> Glass (see the desktop through a blur, like iOS)</label>
-    <div id="st-glass-more">
-      <div class="glass-slider"><span>Clear</span><input type="range" id="st-glass-level" min="0" max="100" step="1" aria-label="Glass intensity"><span>Tinted</span></div>
-      <p class="muted tiny">Clear lets more of what's behind show through. Tinted is more solid and easier to read.</p>
-    </div>
-    <label class="row shell-only hidden"><input type="checkbox" id="st-autostart"> Start Margin with Windows</label>
+      <p class="c-hint">System follows Windows.</p>
+      <div class="c-sec"><h3 class="c-sec-t" id="st-l-place">Where Margin sits</h3></div>
+      <div class="c-seg" id="st-placement" role="group" aria-labelledby="st-l-place">
+        <button type="button" data-placement="top">Top</button>
+        <button type="button" data-placement="right">Right edge</button>
+        <button type="button" data-placement="left">Left edge</button>
+      </div>
+      <label class="c-switch" id="st-autohide-row"><input type="checkbox" id="st-autohide"><span>Hide the island when I'm not using it</span><span class="c-hint">It comes back when your mouse touches the top edge.</span></label>
+      <label class="c-switch shell-only hidden"><input type="checkbox" id="st-autostart"><span>Start Margin with Windows</span></label>
+      <div class="c-sec"><h3 class="c-sec-t">Glass</h3></div>
+      <label class="c-switch"><input type="checkbox" id="st-glass"><span>See the desktop through the pad</span><span class="c-hint">Blurred, like on an iPhone.</span></label>
+      <div id="st-glass-more">
+        <div class="st-range"><span>Clear</span><input type="range" id="st-glass-level" min="0" max="100" step="1" aria-label="Glass strength, clear to tinted"><span>Tinted</span></div>
+        <p class="c-hint">Tinted is more solid and easier to read.</p>
+      </div>
+    </section>
 
-    <h3 data-ic="phone">iPhone reminders</h3>
-    <p class="muted">Your iPhone gets every reminder, even when this PC is off. Margin schedules each one on ntfy up to 3 days ahead.</p>
-    <ol class="steps">
-      <li>Install <b>ntfy</b> from the App Store (free).</li>
-      <li>Open it, tap <b>＋</b>, and enter this topic:</li>
-    </ol>
-    <div class="topic"><code id="st-topic"></code><button class="small" id="b-copy-topic">Copy</button></div>
-    <ol class="steps" start="3"><li>Allow notifications, then press <b>Send test</b>.</li></ol>
-    <label class="row"><input type="checkbox" id="st-phone"> Send reminders to my phone</label>
-    <label class="row"><input type="checkbox" id="st-hide"> Hide reminder text on the phone (shows just "Reminder")</label>
-    <div class="row gap">
-      <button class="small" id="b-test">Send test</button>
-      <button class="small ghost" id="b-new-topic" title="Use if the topic leaked">New topic</button>
-      <span class="muted" id="st-phone-status"></span>
-    </div>
-    <p class="muted tiny">The topic works like a password. Anyone who knows it can read the pushes, so keep it private.</p>
-    <div class="sub-h">From your phone to Margin</div>
-    <p class="muted tiny">Send a note, task or reminder from your phone, like "call Ahmed friday 4pm" or "lead: Sara, support bot, upwork, $1500". Margin picks it up within a minute, or when the PC is next on (ntfy keeps messages for about 12 hours).</p>
-    <label class="row"><input type="checkbox" id="st-inbox"> Let my phone send things to Margin</label>
-    <div id="st-inbox-more" class="hidden">
-      <ol class="steps">
-        <li>On the iPhone, open this link in Safari, then Share → <b>Add to Home Screen</b>:</li>
+    <section class="hidden" data-page="keys">
+      <dl class="st-keys">
+        <dt><kbd id="st-hotkey"></kbd></dt><dd>Capture something from anywhere</dd>
+        <dt><kbd>Ctrl+Alt+R</kbd></dt><dd>Hold and speak instead of typing</dd>
+        <dt><kbd>Enter</kbd></dt><dd>Save what you typed</dd>
+        <dt><kbd>Shift+Enter</kbd></dt><dd>New line</dd>
+        <dt><kbd>Tab</kbd></dt><dd>Switch between note, task and reminder</dd>
+        <dt><kbd>Alt+1</kbd> … <kbd>Alt+7</kbd></dt><dd>Today, Tasks, Notes, Time, Clients, Money, Tools</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Close what's open, then the pad</dd>
+      </dl>
+      <div class="c-sec"><h3 class="c-sec-t">Start with these in the capture box</h3></div>
+      <dl class="st-keys">
+        <dt><code>?</code></dt><dd>Ask the local AI about your work</dd>
+        <dt><code>/</code></dt><dd>Search everything by meaning</dd>
+        <dt><code>&gt;</code></dt><dd>Go to a screen, like <code>&gt;money</code></dd>
+        <dt><code>lead:</code></dt><dd>Add a lead</dd>
+        <dt><code>note:</code> <code>todo:</code></dt><dd>Force a note or a task</dd>
+        <dt><code>remind me…</code></dt><dd>Set a reminder</dd>
+      </dl>
+    </section>
+
+    <section class="hidden" data-page="ai">
+      <p class="st-p">Runs on your own GPU through Ollama. Nothing is sent to the internet. It reads what you type, explains your day, writes your morning brief and answers questions that start with <code>?</code>.</p>
+      <label class="c-switch"><input type="checkbox" id="st-ai"><span>Use local AI</span></label>
+      <p class="st-now" id="st-ai-status"></p>
+      <div id="st-ai-setup"></div>
+      <label class="field">Model<input id="st-ai-model" data-save="ai_model" placeholder="qwen3.5:9b"><span class="c-hint">Leave empty to use the best one installed.</span></label>
+      <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-ai-unload">Free GPU memory now</button></div>
+      <p class="c-hint">It also frees itself 10 minutes after you last used it.</p>
+    </section>
+
+    <section class="hidden" data-page="voice">
+      <p class="st-p">Hold <kbd>Ctrl+Alt+R</kbd> anywhere, speak, let go: Margin writes it down and saves it like typed text. It also turns recorded calls into notes (in Time). Speech becomes text on this PC; nothing is sent anywhere.</p>
+      <div id="st-voice-setup"></div>
+      <div id="st-voice-ready" class="hidden">
+        <div class="st-two">
+          <label class="field">Language<select id="st-voice-lang"></select></label>
+          <label class="field">Write Urdu speech as<select id="st-voice-urdu"></select></label>
+        </div>
+        <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-voice-last">Check my last clip</button></div>
+        <p class="c-hint">Hear what Margin recorded and see what it understood.</p>
+        <div id="st-voice-last"></div>
+      </div>
+    </section>
+
+    <section class="hidden" data-page="business">
+      <p class="st-p">Used on your invoices and when the AI writes a proposal.</p>
+      <label class="field">Your name or business name<input id="pf-name"></label>
+      <label class="field">Email<input id="pf-email"></label>
+      <label class="field">Address<textarea id="pf-address" rows="2"></textarea></label>
+      <div class="st-two">
+        <label class="field">Usual currency<input id="pf-currency" placeholder="USD"></label>
+        <label class="field">Home currency<input id="pf-home_currency" placeholder="PKR"></label>
+      </div>
+      <p class="c-hint">Money also shows your totals in your home currency.</p>
+      <label class="field">Payment details, printed on invoices<textarea id="pf-payment" rows="3" placeholder="Bank, Payoneer or Wise details"></textarea></label>
+      <label class="field">Hourly rate you aim for<input id="pf-target_rate" type="number" step="any" placeholder="25"><span class="c-hint">Money points out clients who pay less than this for the hours you really spend.</span></label>
+      <label class="field">About you, for proposals<textarea id="pf-about" rows="5" placeholder="AI engineer: LLM apps, RAG, agents, WhatsApp bots… past projects…"></textarea></label>
+    </section>
+
+    <section class="hidden" data-page="activity">
+      <p class="st-p">Margin notes which app and window is in front, so Time can show your whole day. No keystrokes and no screenshots. Password managers and private browser windows are hidden. It stays on this PC and is deleted after 180 days.</p>
+      <label class="c-switch"><input type="checkbox" id="st-track"><span>Record my activity</span></label>
+      <div class="c-sec"><h3 class="c-sec-t">Work day</h3></div>
+      <div class="st-two">
+        <label class="field">Starts<input type="time" id="st-work-start" data-save="work_start"></label>
+        <label class="field">Ends<input type="time" id="st-work-end" data-save="work_end"></label>
+      </div>
+      <p class="c-hint">Plan uses it to work out how many hours you have left.</p>
+      <div class="c-sec"><h3 class="c-sec-t">Focus</h3></div>
+      <label class="field">Distractions<textarea id="st-distract" data-save="distractions" rows="3"></textarea><span class="c-hint">Words in a window title or app name, separated by commas. Margin nudges you when you open one during a focus timer.</span></label>
+    </section>
+
+    <section class="hidden" data-page="calendar">
+      <p class="st-p">Shows your meetings in Time, and counts a meeting toward the client whose name is in its title. Margin only reads your calendar, it never changes it.</p>
+      <p class="st-now" id="st-cal-status"></p>
+      <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-cal-sync">Read now</button><button type="button" class="c-btn c-btn-ghost c-h32" id="b-cal-clear">Disconnect</button></div>
+      <label class="field">Secret iCal address, one per line<textarea id="st-cal-urls" rows="3" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></textarea><span class="c-hint">It works like a password, so it stays on this PC and isn't shown again.</span></label>
+      <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-cal-save">Connect</button></div>
+      <div class="c-sec"><h3 class="c-sec-t">Where to find it</h3></div>
+      <ul class="st-steps">
+        <li><b>Google:</b> Settings, click your calendar on the left, copy “Secret address in iCal format”.</li>
+        <li><b>Outlook:</b> Calendar settings, Shared calendars, Publish, copy the ICS link.</li>
+      </ul>
+    </section>
+
+    <section class="hidden" data-page="commits">
+      <p class="st-p">Your standup in Time says what you shipped, per client. Margin reads your own commits for the day with plain <code>git log</code>.</p>
+      <label class="field">Folders with your repos, one per line<textarea id="st-git-roots" data-save="git_roots" rows="3" placeholder="D:\workplace"></textarea></label>
+      <p class="st-now warn" id="st-git-status"></p>
+      <label class="c-switch"><input type="checkbox" id="st-github"><span>Also add my GitHub pull requests and issues</span><span class="c-hint">Asks GitHub over the internet.</span></label>
+      <div id="st-github-more" class="hidden">
+        <p class="st-now" id="st-gh-status"></p>
+        <label class="field">GitHub token<input id="st-gh-token" type="password" autocomplete="off"><span class="c-hint">Only needed if the GitHub CLI isn't signed in.</span></label>
+        <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-gh-token">Save token</button><button type="button" class="c-btn c-btn-ghost c-h32" id="b-gh-clear">Remove token</button></div>
+      </div>
+    </section>
+
+    <section class="hidden" data-page="phone">
+      <p class="st-p">Your iPhone gets every reminder, even when this PC is off. Margin schedules each one through ntfy, up to 3 days ahead.</p>
+      <label class="c-switch"><input type="checkbox" id="st-phone"><span>Send reminders to my phone</span></label>
+      <label class="c-switch"><input type="checkbox" id="st-hide"><span>Hide the text on the phone</span><span class="c-hint">It only says “Reminder”.</span></label>
+      <div class="c-sec"><h3 class="c-sec-t">Set up your phone</h3></div>
+      <ol class="st-steps">
+        <li>Install <b>ntfy</b> from the App Store (free).</li>
+        <li>Open it, tap <b>＋</b> and enter this topic:
+          <div class="st-copy"><code id="st-topic"></code><button type="button" class="c-btn c-btn-secondary c-h28" id="b-copy-topic">Copy</button></div></li>
+        <li>Allow notifications, then send a test.</li>
       </ol>
-      <div class="topic"><code id="st-inbox-url"></code><button class="small" id="b-copy-inbox">Copy</button></div>
-      <ol class="steps" start="2"><li>Type in the box at the bottom of that page and send. It shows up in Margin.</li></ol>
-      <div class="row gap"><button class="small" id="b-inbox-check">Check now</button><button class="small ghost" id="b-inbox-new" title="Use if the link leaked">New link</button></div>
-      <p class="muted tiny">This link works like a password too: anyone with it can add items to your Margin.</p>
-    </div>
+      <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-test">Send test</button><button type="button" class="c-btn c-btn-ghost c-h32" id="b-new-topic">New topic</button></div>
+      <p class="st-now" id="st-phone-status" role="status"></p>
+      <p class="c-hint">The topic works like a password: anyone who knows it can read your reminders. Make a new one if it leaks.</p>
+      <div class="c-sec"><h3 class="c-sec-t">From your phone to Margin</h3></div>
+      <label class="c-switch"><input type="checkbox" id="st-inbox"><span>Let my phone add things to Margin</span><span class="c-hint">Send “call Ahmed friday 4pm” or “lead: Sara, support bot, $1500”. It arrives within a minute, or when the PC is next on (within about 12 hours).</span></label>
+      <div id="st-inbox-more" class="hidden">
+        <ol class="st-steps">
+          <li>Open this link in Safari on the iPhone, then Share, <b>Add to Home Screen</b>:
+            <div class="st-copy"><code id="st-inbox-url"></code><button type="button" class="c-btn c-btn-secondary c-h28" id="b-copy-inbox">Copy</button></div></li>
+          <li>Type in the box at the bottom of that page and send.</li>
+        </ol>
+        <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-inbox-check">Check now</button><button type="button" class="c-btn c-btn-ghost c-h32" id="b-inbox-new">New link</button></div>
+        <p class="c-hint">Anyone with this link can add items to your Margin.</p>
+      </div>
+    </section>
 
-    <h3 data-ic="sparkles">Local AI</h3>
-    <p class="muted">Runs on your GPU through Ollama. Nothing is sent to the internet. It reads what you type, explains your day, writes your morning brief and answers questions that start with <code>?</code>.</p>
-    <label class="row"><input type="checkbox" id="st-ai"> Use local AI</label>
-    <p class="muted tiny" id="st-ai-status"></p>
-    <div id="st-ai-setup"></div>
-    <label class="field">Model (empty = best installed) <input id="st-ai-model" placeholder="qwen3.5:9b"></label>
-    <div class="row gap">
-      <button class="small" id="b-ai-model">Save model</button>
-      <button class="small ghost" id="b-ai-unload" title="The model also unloads itself 10 minutes after last use">Free GPU memory now</button>
-    </div>
+    <section class="hidden" data-page="backups">
+      <p class="st-p">A copy of everything is saved once a day. The last 30 are kept.</p>
+      <label class="field">Backup folder<input id="st-backup-dir" data-save="backup_dir" placeholder="The data folder"></label>
+      <p class="st-now" id="st-backup-last"></p>
+      <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-backup">Back up now</button></div>
+      <div class="c-sec"><h3 class="c-sec-t">Second copy, encrypted</h3></div>
+      <p class="st-p">A locked copy somewhere else: another drive, or a Google Drive or OneDrive folder. Without your passphrase nobody can open it, you included.</p>
+      <div id="st-offsite-off">
+        <label class="field">Folder<input id="st-offsite-dir" placeholder="G:\My Drive\Margin"></label>
+        <div class="st-two">
+          <label class="field">Passphrase<input id="st-offsite-pass" type="password" autocomplete="new-password"></label>
+          <label class="field">Passphrase again<input id="st-offsite-pass2" type="password" autocomplete="new-password"></label>
+        </div>
+        <p class="c-hint">At least 8 characters.</p>
+        <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-offsite-on">Turn on</button></div>
+      </div>
+      <div id="st-offsite-on" class="hidden">
+        <p class="st-now" id="st-offsite-info"></p>
+        <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-offsite-now">Copy now</button><button type="button" class="c-btn c-btn-ghost c-h32" id="b-offsite-off">Turn off</button></div>
+      </div>
+      <div class="c-sec"><h3 class="c-sec-t">Restore</h3></div>
+      <p class="st-p" id="st-restore-info"></p>
+      <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-restore">Restore from a backup…</button></div>
+    </section>
 
-    <h3 data-ic="briefcase">My business (for invoices and proposals)</h3>
-    <label class="field">Name / business name <input id="pf-name"></label>
-    <label class="field">Email <input id="pf-email"></label>
-    <label class="field">Address <textarea id="pf-address" rows="2"></textarea></label>
-    <label class="field">Default currency <input id="pf-currency" placeholder="USD"></label>
-    <label class="field">Home currency (totals in Money are also shown in this) <input id="pf-home_currency" placeholder="PKR"></label>
-    <label class="field">Payment details (shown on invoices) <textarea id="pf-payment" rows="3" placeholder="Bank / Payoneer / Wise details"></textarea></label>
-    <label class="field">Target hourly rate (effective) <input id="pf-target_rate" type="number" step="any" placeholder="e.g. 25"><span class="muted tiny">Clients who pay less than this per hour you actually spend are flagged in Money.</span></label>
-    <label class="field">About me (used by the AI when writing proposals) <textarea id="pf-about" rows="4" placeholder="AI engineer: LLM apps, RAG, agents, WhatsApp bots… past projects…"></textarea></label>
-    <button class="small" id="b-profile">Save business details</button>
+    <section class="hidden" data-page="import">
+      <p class="st-p">Paste your old Sticky Notes here. Put a blank line or <code>---</code> between notes.</p>
+      <textarea id="st-import" class="c-input" rows="10" aria-label="Notes to import" placeholder="First note…&#10;&#10;Second note…"></textarea>
+      <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-import">Import</button></div>
+      <p class="st-now" id="st-import-msg" role="status"></p>
+    </section>
 
-    <h3 data-ic="clock">Activity timeline</h3>
-    <p class="muted">Margin records which app and window is in front, every 2 seconds, so the Timeline tab can show your whole day. Nothing else is recorded: no keystrokes, no screenshots. Titles of password managers and private browser windows are hidden. It all stays on this PC and is deleted after 180 days.</p>
-    <label class="row"><input type="checkbox" id="st-track"> Record my activity</label>
-    <label class="field">Distractions during a focus block (words in the window title or app, comma separated) <textarea id="st-distract" rows="2"></textarea></label>
-    <button class="small" id="b-distract-save">Save distractions</button>
-    <div class="row gap" style="align-items:center"><span class="muted">Work day (for free hours in Plan)</span>
-      <input id="st-work-start" class="inline-in" style="width:64px" placeholder="09:00"> to <input id="st-work-end" class="inline-in" style="width:64px" placeholder="18:00">
-      <button class="small" id="b-work-save">Save</button></div>
-
-    <h3 data-ic="mic">Voice</h3>
-    <p class="muted">Hold <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> anywhere, speak, let go: Margin writes it down and saves it like typed text. Also records calls into meeting notes (Your day). Speech is turned into text on this PC; nothing is sent anywhere.</p>
-    <div id="st-voice-setup"></div>
-    <div id="st-voice-ready" class="hidden">
-      <label class="field">Language <select id="st-voice-lang"></select></label>
-      <label class="field">Write Urdu speech as <select id="st-voice-urdu"></select></label>
-      <div class="row gap"><button class="small" id="b-voice-last">Check my last clip</button><span class="muted tiny">Hear what Margin recorded and see what it understood.</span></div>
-      <div id="st-voice-last"></div>
-    </div>
-
-    <h3 data-ic="calendar">Calendar</h3>
-    <p class="muted">Show your meetings in Your day, and count a meeting toward the client whose name is in its title. Read-only: Margin never changes your calendar.</p>
-    <p class="muted tiny">Google Calendar on the web: Settings → click your calendar on the left → <b>Secret address in iCal format</b> → copy. Outlook: Calendar settings → Shared calendars → Publish → ICS link.</p>
-    <label class="field">Secret iCal address(es), one per line <textarea id="st-cal-urls" rows="2" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></textarea></label>
-    <div class="row gap"><button class="small" id="b-cal-save">Connect</button><button class="small" id="b-cal-sync">Read now</button><button class="small ghost" id="b-cal-clear">Disconnect</button></div>
-    <p class="muted tiny" id="st-cal-status"></p>
-    <p class="muted tiny">The address works like a password, so it stays on this PC and isn't shown again.</p>
-
-    <h3 data-ic="code">Commits in your standup</h3>
-    <p class="muted">Margin reads your own commits for the day (plain <code>git log</code>, your author email only) so the standup in Your day says what you shipped, with issue numbers, per client.</p>
-    <label class="field">Repos, or folders that hold repos (one per line) <textarea id="st-git-roots" rows="3" placeholder="D:\workplace"></textarea></label>
-    <div class="row gap"><button class="small" id="b-git-save">Save folders</button><span class="muted tiny" id="st-git-status"></span></div>
-    <label class="row"><input type="checkbox" id="st-github"> Also add my GitHub PRs and issues (asks GitHub over the internet)</label>
-    <div id="st-github-more" class="hidden">
-      <p class="muted tiny" id="st-gh-status"></p>
-      <label class="field">GitHub token (only if the GitHub CLI isn't signed in) <input id="st-gh-token" type="password" autocomplete="off" placeholder="leave empty to use the GitHub CLI"></label>
-      <div class="row gap"><button class="small" id="b-gh-token">Save token</button><button class="small ghost" id="b-gh-clear">Remove token</button></div>
-    </div>
-
-    <h3 data-ic="database">Backups</h3>
-    <p class="muted">A copy of everything is saved once a day. The last 30 copies are kept.</p>
-    <label class="field">Backup folder <input id="st-backup-dir"></label>
-    <div class="row gap">
-      <button class="small" id="b-backup-save">Save folder</button>
-      <button class="small" id="b-backup">Back up now</button>
-    </div>
-    <p class="muted tiny" id="st-backup-last"></p>
-    <div class="sub-h">Second copy, encrypted</div>
-    <p class="muted tiny">Also keep a locked copy somewhere else: another drive, or a Google Drive or OneDrive folder. Only your passphrase can open it, on this PC or a new one. Keep the passphrase safe: without it the copy can't be opened.</p>
-    <div id="st-offsite-off">
-      <label class="field">Folder <input id="st-offsite-dir" placeholder="G:\My Drive\Margin"></label>
-      <label class="field">Passphrase (8+ characters) <input id="st-offsite-pass" type="password" autocomplete="new-password"></label>
-      <label class="field">Passphrase again <input id="st-offsite-pass2" type="password" autocomplete="new-password"></label>
-      <button class="small" id="b-offsite-on">Turn on</button>
-    </div>
-    <div id="st-offsite-on" class="hidden">
-      <p class="muted tiny" id="st-offsite-info"></p>
-      <div class="row gap"><button class="small" id="b-offsite-now">Copy now</button><button class="small ghost" id="b-offsite-off">Turn off</button></div>
-    </div>
-    <div class="sub-h">Restore</div>
-    <p class="muted tiny" id="st-restore-info">Bring back everything from an earlier copy. Your current data is kept aside, not deleted.</p>
-    <button class="small" id="b-restore">Restore from a backup…</button>
-
-    <h3 data-ic="note">Import notes</h3>
-    <p class="muted">Paste your old Sticky Notes here. Put a blank line or <code>---</code> between notes.</p>
-    <textarea id="st-import" rows="5" placeholder="First note…&#10;&#10;Second note…"></textarea>
-    <div class="row gap"><button class="small" id="b-import">Import</button><span class="muted" id="st-import-msg"></span></div>
-
-    <h3 data-ic="keyboard">Shortcuts</h3>
-    <ul class="keys">
-      <li><kbd id="st-hotkey"></kbd> quick capture from anywhere</li>
-      <li><kbd>Enter</kbd> save · <kbd>Shift+Enter</kbd> new line · <kbd>Tab</kbd> note / task / reminder</li>
-      <li><kbd>Esc</kbd> close the pad</li>
-      <li>Prefixes: <code>note:</code> <code>todo:</code> <code>remind me…</code> <code>lead:</code> new lead · <code>?</code> ask · <code>/</code> search by meaning</li>
-    </ul>
-
-    <h3 data-ic="folder">Data</h3>
-    <p class="muted tiny" id="st-data"></p>
-    <p class="muted tiny" id="st-version"></p>
-    <button class="small" id="b-data">Open data folder</button>
+    <section class="hidden" data-page="data">
+      <p class="st-p">Everything Margin knows is in this folder, on this PC:</p>
+      <div class="st-copy"><code id="st-data"></code><button type="button" class="c-btn c-btn-secondary c-h28" id="b-data">Open</button></div>
+      <p class="st-now" id="st-version"></p>
+    </section>
   </div>
 </div>
 
 <!-- ============ GENERIC EDITOR / DETAIL SHEET ============ -->
-<div class="sheet hidden" id="modal">
+<div class="sheet hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
   <div class="sheet-head">
-    <h2 id="modal-title"></h2>
-    <button class="icon" id="modal-close" title="Close" data-ic="x"></button>
+    <h2 id="modal-title" tabindex="-1"></h2>
+    <button type="button" class="c-icon-btn" id="modal-close" title="Close" aria-label="Close" data-ic="x"></button>
   </div>
   <div class="sheet-body" id="modal-body"></div>
 </div>
 
-<div class="snack hidden" id="snack"><span id="snack-text"></span><button id="snack-undo">Undo</button></div>
+<div class="snack hidden" id="snack" role="status"><span id="snack-text"></span><button type="button" id="snack-undo">Undo</button></div>
 
 <script src="/icons.js"></script>
+<script src="/components.js"></script>
 <script src="/app.js"></script>
 <script src="/modules.js"></script>
+<script src="/tools.js"></script>
+<script src="/clients.js"></script>
+<script src="/money.js"></script>
 <script src="/planner.js"></script>
+<script src="/time.js"></script>
 </body>
 </html>

@@ -35,6 +35,7 @@ struct Shell {
     root: PathBuf,
     data: PathBuf,
     core_exe: Option<PathBuf>,
+    follow_windows: Mutex<bool>, // theme "System"
     glass: Mutex<bool>,
     glass_level: Mutex<u8>, // 0 = clear (most see-through) .. 100 = tinted (most solid), like iOS
     dark: Mutex<bool>,
@@ -283,7 +284,10 @@ fn refresh_effects(app: &AppHandle) {
         // Windows 11 draws its own frosted material behind the window (it ignores a custom tint colour) and
         // picks the light or dark version from the window's theme: keep that in step with Margin's theme, or
         // a dark pad sits on light frost and turns muddy grey. The Clear..Tinted strength lives in the page.
-        let _ = w.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
+        // With "System" the window must stay unset: the page reads Windows' light/dark through it, and a fixed
+        // theme would hide the real one.
+        let fixed = if *s.follow_windows.lock().unwrap() { None } else { Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }) };
+        let _ = w.set_theme(fixed);
         if !glass || (island && (mode == "strip" || mode == "tucked")) {
             let _ = w.set_effects(None::<tauri::utils::config::WindowEffectsConfig>);
         } else {
@@ -347,8 +351,9 @@ fn open_data(app: AppHandle) {
 
 /// The page tells us light/dark so the frosted-glass tint matches.
 #[tauri::command]
-fn set_theme(app: AppHandle, dark: bool) {
+fn set_theme(app: AppHandle, dark: bool, system: bool) {
     *app.state::<Shell>().dark.lock().unwrap() = dark;
+    *app.state::<Shell>().follow_windows.lock().unwrap() = system;
     refresh_effects(&app);
 }
 
@@ -385,6 +390,23 @@ fn set_glass(app: AppHandle, on: bool, level: u8) {
         *s.glass_level.lock().unwrap() = level.min(100);
     }
     refresh_effects(&app);
+}
+
+/// Tasks › Board: draw the open pad wide while the board is showing, then go back.
+#[tauri::command]
+fn set_wide(app: AppHandle, wide: bool) -> Result<(), String> {
+    let s = app.state::<Shell>();
+    let mut dock = s.dock.lock().unwrap();
+    let d = dock.as_mut().ok_or("pad not ready")?;
+    if d.wide == wide {
+        return Ok(());
+    }
+    d.wide = wide;
+    let mode = d.mode.clone();
+    if mode == "peek" || mode == "docked" {
+        d.set_mode(&mode)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -433,11 +455,11 @@ fn main() {
     }
     let port = cfg.get("port").and_then(|v| v.as_u64()).unwrap_or(47821) as u16;
     let strip = cfg.get("strip_width").and_then(|v| v.as_i64()).unwrap_or(56) as i32;
-    let open = cfg.get("open_width").and_then(|v| v.as_i64()).unwrap_or(380) as i32;
+    let open = cfg.get("open_width").and_then(|v| v.as_i64()).filter(|w| *w != 380).unwrap_or(420) as i32; // 380 = before the redesign
     let placement = cfg.get("placement").and_then(|v| v.as_str()).unwrap_or("top").to_string();
     let theme = cfg.get("theme").and_then(|v| v.as_str()).unwrap_or("system").to_string();
     let autohide = cfg.get("island_autohide").and_then(|v| v.as_bool()).unwrap_or(false);
-    let glass = cfg.get("glass").and_then(|v| v.as_bool()).unwrap_or(true);
+    let glass = cfg.get("glass").and_then(|v| v.as_bool()).unwrap_or(false);
     let glass_level = cfg.get("glass_intensity").and_then(|v| v.as_u64()).unwrap_or(55).min(100) as u8;
     let first_hotkey = cfg.get("hotkey").and_then(|v| v.as_str()).unwrap_or("ctrl+alt+space").to_string();
 
@@ -445,6 +467,7 @@ fn main() {
         root: root.clone(),
         data: data.clone(),
         core_exe,
+        follow_windows: Mutex::new(theme == "system"),
         glass: Mutex::new(glass),
         glass_level: Mutex::new(glass_level),
         port,
@@ -477,7 +500,7 @@ fn main() {
         )
         .manage(shell)
         .invoke_handler(tauri::generate_handler![
-            set_mode, get_mode, focus_pad, open_data, quit_app, set_theme, set_glass, set_placement, get_autostart, set_autostart,
+            set_mode, get_mode, focus_pad, open_data, quit_app, set_theme, set_glass, set_wide, set_placement, get_autostart, set_autostart,
             app_info
         ])
         .setup(move |app| {
