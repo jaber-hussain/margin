@@ -1122,7 +1122,9 @@
     if (document.activeElement !== $("st-work-end")) $("st-work-end").value = st.work_end || "18:00";
     $("st-inbox").checked = !!st.inbox_enabled;
     $("st-inbox-more").classList.toggle("hidden", !st.inbox_enabled);
-    $("st-inbox-url").textContent = st.inbox_topic ? `${(st.ntfy_server || "https://ntfy.sh").replace(/\/$/, "")}/${st.inbox_topic}` : "";
+    // An icon on the Home Screen always opens ntfy's own start page, so the topic is added inside it.
+    $("st-inbox-app").textContent = (st.ntfy_server || "https://ntfy.sh").replace(/^https:\/\//, "").replace(/\/$/, "") + "/app";
+    $("st-inbox-topic").textContent = st.inbox_topic || "";
     if (document.activeElement !== $("st-git-roots")) $("st-git-roots").value = (st.git_roots || []).join("\n");
     $("st-cal-status").textContent = st.calendar_count
       ? `${st.calendar_count} calendar${st.calendar_count === 1 ? "" : "s"} connected` + (st.calendar_synced ? ` · last read ${ago(st.calendar_synced)}` : "") + (st.calendar_error ? ` · problem: ${st.calendar_error}` : "")
@@ -1213,13 +1215,13 @@
   $("st-glass-level").addEventListener("change", (e) => api("POST", "/api/settings", { glass_intensity: Number(e.target.value) }).then(() => refresh()));
   $("st-inbox").addEventListener("change", (e) => api("POST", "/api/inbox", { enabled: e.target.checked }).then(() => refresh()));
   $("b-copy-inbox").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText($("st-inbox-url").textContent); toastMsg("Link copied"); } catch { toastMsg("Couldn't copy"); }
+    try { await navigator.clipboard.writeText(S.settings.inbox_topic); toastMsg("Name copied"); } catch { toastMsg("Couldn't copy"); }
   });
   $("b-inbox-check").addEventListener("click", async () => {
     const r = await api("POST", "/api/inbox/check"); toastMsg(r.captured ? `Added ${r.captured} from your phone` : "Nothing new from your phone"); refresh(true);
   });
   $("b-inbox-new").addEventListener("click", async () => {
-    await api("POST", "/api/inbox", { new_topic: true }); toastMsg("New link made. Add the new one to your phone."); refresh();
+    await api("POST", "/api/inbox", { new_topic: true }); toastMsg("New name made. Subscribe to it on your phone."); refresh();
   });
   $("b-cal-save").addEventListener("click", async () => {
     const v = $("st-cal-urls").value.trim(); if (!v) return toastMsg("Paste the secret iCal address first");
