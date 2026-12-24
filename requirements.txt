@@ -1,8 +1,11 @@
-﻿windows-toasts>=1.4
+windows-toasts>=1.4; sys_platform == "win32"
 numpy>=2
 pytest>=8
 cryptography>=43
 icalendar>=6
 recurring-ical-events>=3
 tzdata
-PyAudioWPatch>=0.2.12
+PyAudioWPatch>=0.2.12; sys_platform == "win32"
+pyobjc-framework-Quartz>=10; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=10; sys_platform == "darwin"
+pyaudio>=0.2.14; sys_platform == "darwin"

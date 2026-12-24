@@ -10,10 +10,15 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "windows")]
+mod dock;
+#[cfg(target_os = "macos")]
+#[path = "dock_macos.rs"]
 mod dock;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -27,6 +32,7 @@ use tauri::window::{Color, Effect, EffectsBuilder};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+#[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const VOICE_HOTKEY: &str = "ctrl+alt+r";
 const HOTKEYS: [&str; 4] = ["ctrl+alt+space", "ctrl+alt+m", "ctrl+shift+space", "alt+`"];
@@ -59,8 +65,27 @@ fn root_dir() -> PathBuf {
 /// The packed core shipped by the installer, if this is an installed copy.
 fn installed_core() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let core = exe.parent()?.join("core").join("margin-core.exe");
-    core.exists().then_some(core)
+    #[cfg(target_os = "windows")]
+    {
+        let core = exe.parent()?.join("core").join("margin-core.exe");
+        return core.exists().then_some(core);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(resources) = exe.parent().and_then(|p| p.parent()).map(|p| p.join("Resources")) {
+            let core = resources.join("core").join("margin-core");
+            if core.exists() {
+                return Some(core);
+            }
+        }
+        let core = exe.parent()?.join("core").join("margin-core");
+        return core.exists().then_some(core);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let core = exe.parent()?.join("core").join("margin-core");
+        return core.exists().then_some(core);
+    }
 }
 
 fn data_dir(installed: bool, root: &PathBuf) -> PathBuf {
@@ -68,8 +93,22 @@ fn data_dir(installed: bool, root: &PathBuf) -> PathBuf {
         return PathBuf::from(p);
     }
     if installed {
-        let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| root.clone());
-        return base.join("Margin");
+        #[cfg(target_os = "windows")]
+        {
+            let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| root.clone());
+            return base.join("Margin");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let base = std::env::var("HOME")
+                .map(|h| PathBuf::from(h).join("Library").join("Application Support"))
+                .unwrap_or_else(|_| root.clone());
+            return base.join("Margin");
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            return root.clone();
+        }
     }
     root.join("data")
 }
@@ -95,9 +134,11 @@ fn mode_file(data: &PathBuf) -> PathBuf {
     data.join("pad_mode.txt")
 }
 
-// ------------------------------------------------------ start with Windows
+// ------------------------------------------------------ start with Windows / macOS
+#[cfg(target_os = "windows")]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+#[cfg(target_os = "windows")]
 fn autostart_enabled() -> bool {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let Ok(exe) = std::env::current_exe() else { return false };
@@ -108,6 +149,7 @@ fn autostart_enabled() -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(target_os = "windows")]
 fn set_autostart_value(on: bool) -> Result<(), String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
@@ -116,6 +158,55 @@ fn set_autostart_value(on: bool) -> Result<(), String> {
         key.set_value("Margin", &format!("\"{}\"", exe.display())).map_err(|e| e.to_string())
     } else {
         match key.delete_value("Margin") {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn launch_agent_path() -> Option<PathBuf> {
+    std::env::var("HOME")
+        .ok()
+        .map(|h| PathBuf::from(h).join("Library").join("LaunchAgents").join("dev.margin.pad.plist"))
+}
+
+#[cfg(target_os = "macos")]
+fn autostart_enabled() -> bool {
+    let (Some(plist), Ok(exe)) = (launch_agent_path(), std::env::current_exe()) else {
+        return false;
+    };
+    std::fs::read_to_string(plist)
+        .map(|s| s.contains(&exe.to_string_lossy().to_string()))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn set_autostart_value(on: bool) -> Result<(), String> {
+    let plist = launch_agent_path().ok_or("HOME not set")?;
+    if on {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let escaped = exe
+            .to_string_lossy()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        if let Some(parent) = plist.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let body = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\"><dict>\n\
+             <key>Label</key><string>dev.margin.pad</string>\n\
+             <key>ProgramArguments</key><array><string>{escaped}</string></array>\n\
+             <key>RunAtLoad</key><true/>\n\
+             </dict></plist>\n"
+        );
+        std::fs::write(plist, body).map_err(|e| e.to_string())
+    } else {
+        match std::fs::remove_file(plist) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e.to_string()),
@@ -133,7 +224,7 @@ fn parse_hotkey(spec: &str) -> Option<Shortcut> {
                 "ctrl" | "control" => "Control".to_string(),
                 "alt" => "Alt".to_string(),
                 "shift" => "Shift".to_string(),
-                "win" | "super" => "Super".to_string(),
+                "win" | "super" | "cmd" | "command" => "Super".to_string(),
                 "space" => "Space".to_string(),
                 "`" => "Backquote".to_string(),
                 s if s.len() == 1 && s.chars().all(|c| c.is_ascii_alphabetic()) => format!("Key{}", s.to_uppercase()),
@@ -163,19 +254,22 @@ fn start_core(app: &AppHandle) {
             (core.clone(), c)
         }
         None => {
+            #[cfg(target_os = "windows")]
             let py = s.root.join(".venv").join("Scripts").join("pythonw.exe");
+            #[cfg(not(target_os = "windows"))]
+            let py = s.root.join(".venv").join("bin").join("python3");
             let mut c = Command::new(&py);
             c.args(["-m", "margin", "--headless", "--port", &port]).current_dir(&s.root);
             (py, c)
         }
     };
-    let child = cmd
-        .env("MARGIN_DATA_DIR", &s.data)
+    cmd.env("MARGIN_DATA_DIR", &s.data)
         .env("MARGIN_TOKEN", &s.token)
         .env("MARGIN_PARENT_PID", std::process::id().to_string())
-        .env("MARGIN_HOTKEY", s.hotkey_label.lock().unwrap().clone())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+        .env("MARGIN_HOTKEY", s.hotkey_label.lock().unwrap().clone());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let child = cmd.spawn();
     match child {
         Ok(c) => *s.core.lock().unwrap() = Some(c),
         Err(e) => eprintln!("could not start the Python core ({}): {e}", py.display()),
@@ -346,7 +440,12 @@ fn focus_pad(app: AppHandle, capture: bool) {
 #[tauri::command]
 fn open_data(app: AppHandle) {
     let dir = app.state::<Shell>().data.clone();
+    #[cfg(target_os = "windows")]
     let _ = Command::new("explorer").arg(dir).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("open").arg(dir).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let _ = Command::new("xdg-open").arg(dir).spawn();
 }
 
 /// The page tells us light/dark so the frosted-glass tint matches.
@@ -373,12 +472,24 @@ fn set_placement(app: AppHandle, placement: String) -> Result<String, String> {
     Ok(placement)
 }
 
-/// Windows acrylic behind the pad. The tint's strength follows the Clear..Tinted slider (like iOS 26.1):
+/// Frosted glass behind the pad. The tint's strength follows the Clear..Tinted slider (like iOS 26.1):
 /// clear lets the desktop show through, tinted is nearly solid and easiest to read.
 fn glass_effect(dark: bool, level: u8) -> tauri::utils::config::WindowEffectsConfig {
     let a = (25.0 + (level.min(100) as f32) * 2.05) as u8; // 25..230
     let tint = if dark { Color(14, 14, 18, a) } else { Color(244, 244, 247, a) };
-    EffectsBuilder::new().effect(Effect::Acrylic).color(tint).build()
+    #[cfg(target_os = "windows")]
+    {
+        return EffectsBuilder::new().effect(Effect::Acrylic).color(tint).build();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let eff = if dark { Effect::HudWindow } else { Effect::Popover };
+        return EffectsBuilder::new().effect(eff).color(tint).build();
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        return EffectsBuilder::new().effect(Effect::Acrylic).color(tint).build();
+    }
 }
 
 /// Settings: glass on/off and its strength, applied at once.
@@ -504,6 +615,9 @@ fn main() {
             app_info
         ])
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
             let handle = app.handle().clone();
 
             // 1. Global shortcut: first one that's free.
@@ -550,8 +664,13 @@ fn main() {
                 builder = builder.effects(glass_effect(true, glass_level));
             }
             let window = builder.build()?;
-            let hwnd = window.hwnd()?.0 as isize;
-            let d = dock::Dock::new(hwnd, &placement, strip, open);
+            #[cfg(target_os = "windows")]
+            let d = {
+                let hwnd = window.hwnd()?.0 as isize;
+                dock::Dock::new(hwnd, &placement, strip, open)
+            };
+            #[cfg(target_os = "macos")]
+            let d = dock::Dock::new(window.clone(), &placement, strip, open);
             d.tool_window();
             *app.state::<Shell>().dock.lock().unwrap() = Some(d);
             let saved = std::fs::read_to_string(mode_file(&data)).unwrap_or_default();

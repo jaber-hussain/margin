@@ -913,7 +913,12 @@ class Margin(ModulesMixin):
         return {"mode": self.pad.set_mode(mode)}
 
     def open_data_folder(self) -> None:
-        os.startfile(str(DATA_DIR))
+        if sys.platform == "win32":
+            os.startfile(str(DATA_DIR))
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(DATA_DIR)])
+        else:
+            subprocess.Popen(["xdg-open", str(DATA_DIR)])
 
     # ---------------------------------------------------------------- local AI
     def run_ai_worker(self) -> None:

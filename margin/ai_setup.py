@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -24,8 +25,11 @@ from .toolkit import gpu_stats
 
 log = logging.getLogger("margin.ai_setup")
 
-NO_WINDOW = 0x08000000
-OLLAMA_EXE = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+if sys.platform == "darwin":
+    OLLAMA_EXE = Path("/Applications/Ollama.app/Contents/Resources/ollama")
+else:
+    OLLAMA_EXE = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
 
 
 def pick_models(vram_mb: float | None) -> list[str]:
@@ -103,6 +107,17 @@ class Setup:
             self._set(running=False, error=str(e), progress=None)
 
     def _install_ollama(self) -> None:
+        if sys.platform == "darwin":
+            if not shutil.which("brew"):
+                raise RuntimeError("Install Ollama from https://ollama.com/download (or install Homebrew), then try again.")
+            self._set(step="Installing Ollama with Homebrew (a few minutes)")
+            r = subprocess.run(
+                ["brew", "install", "--cask", "ollama"],
+                capture_output=True, text=True, timeout=3600,
+            )
+            if r.returncode != 0 and not OLLAMA_EXE.exists() and not shutil.which("ollama"):
+                raise RuntimeError("Installing Ollama failed: " + (r.stdout or r.stderr).strip()[-300:])
+            return
         if not shutil.which("winget"):
             raise RuntimeError("winget is missing. Install Ollama from https://ollama.com/download, then try again.")
         self._set(step="Installing Ollama (about 2 GB, a few minutes)")

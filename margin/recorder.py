@@ -8,6 +8,7 @@ rest. The two sides stay separate, which later lets a transcript say "You" and "
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
 import wave
@@ -24,8 +25,14 @@ class RecorderError(Exception):
 
 
 def _pa():
+    if sys.platform == "win32":
+        try:
+            import pyaudiowpatch as pa
+        except ImportError as e:
+            raise RecorderError("Sound recording isn't available in this build") from e
+        return pa
     try:
-        import pyaudiowpatch as pa
+        import pyaudio as pa
     except ImportError as e:
         raise RecorderError("Sound recording isn't available in this build") from e
     return pa
@@ -145,19 +152,38 @@ class Recorder:
         pa = _pa()
         self.p = pa.PyAudio()
         try:
-            wasapi = self.p.get_host_api_info_by_type(pa.paWASAPI)
-            mic_i = wasapi.get("defaultInputDevice", -1)
-            if mic_i is None or mic_i < 0:
-                raise RecorderError("No microphone found")
-            self.t0 = time.monotonic()
-            self.started_at = int(time.time())
-            self.streams.append(_Stream(self.p, pa, self.p.get_device_info_by_index(mic_i), "mic"))
-            if self.loopback:
-                spk = self.p.get_device_info_by_index(wasapi["defaultOutputDevice"])
-                loop = next((d for d in self.p.get_loopback_device_info_generator() if spk["name"] in d["name"]), None)
-                if loop is None:
-                    raise RecorderError("Can't record the PC's sound on this device")
-                self.streams.append(_Stream(self.p, pa, loop, "system"))
+            if sys.platform == "win32":
+                wasapi = self.p.get_host_api_info_by_type(pa.paWASAPI)
+                mic_i = wasapi.get("defaultInputDevice", -1)
+                if mic_i is None or mic_i < 0:
+                    raise RecorderError("No microphone found")
+                self.t0 = time.monotonic()
+                self.started_at = int(time.time())
+                self.streams.append(_Stream(self.p, pa, self.p.get_device_info_by_index(mic_i), "mic"))
+                if self.loopback:
+                    spk = self.p.get_device_info_by_index(wasapi["defaultOutputDevice"])
+                    loop = next((d for d in self.p.get_loopback_device_info_generator() if spk["name"] in d["name"]), None)
+                    if loop is None:
+                        raise RecorderError("Can't record the PC's sound on this device")
+                    self.streams.append(_Stream(self.p, pa, loop, "system"))
+            else:
+                mic_dev = self.p.get_default_input_device_info()
+                self.t0 = time.monotonic()
+                self.started_at = int(time.time())
+                self.streams.append(_Stream(self.p, pa, mic_dev, "mic"))
+                if self.loopback:
+                    loop = next(
+                        (
+                            self.p.get_device_info_by_index(i)
+                            for i in range(self.p.get_device_count())
+                            if "blackhole" in (self.p.get_device_info_by_index(i).get("name") or "").lower()
+                            and self.p.get_device_info_by_index(i).get("maxInputChannels", 0) > 0
+                        ),
+                        None,
+                    )
+                    if loop is None:
+                        raise RecorderError("Install BlackHole to record call audio on macOS")
+                    self.streams.append(_Stream(self.p, pa, loop, "system"))
         except RecorderError:
             self.stop()
             raise

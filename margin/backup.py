@@ -12,17 +12,21 @@ start Margin moves the current database aside (margin-before-restore-<time>.db) 
 from __future__ import annotations
 
 import base64
-import ctypes
-import ctypes.wintypes as wt
 import hashlib
 import logging
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 from datetime import date, datetime
 from pathlib import Path
+
+if sys.platform == "win32":
+    import ctypes
+    import ctypes.wintypes as wt
 
 from .db import Store
 
@@ -89,31 +93,65 @@ def decrypt_bytes(blob: bytes, passphrase: str) -> bytes:
         raise BackupError("Wrong passphrase, or the file is damaged") from None
 
 
-class _Blob(ctypes.Structure):
-    _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+if sys.platform == "win32":
+    class _Blob(ctypes.Structure):
+        _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
 
-def _dpapi(data: bytes, protect: bool) -> bytes:
-    """Windows DPAPI: data only this Windows user can unprotect."""
-    crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
-    buf = ctypes.create_string_buffer(data, len(data))
-    src = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
-    out = _Blob()
-    fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
-    if not fn(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):  # 0x1: no UI
-        raise BackupError("Windows couldn't protect the backup key")
-    try:
-        return ctypes.string_at(out.pbData, out.cbData)
-    finally:
-        kernel32.LocalFree(out.pbData)
+    def _dpapi(data: bytes, protect: bool) -> bytes:
+        """Windows DPAPI: data only this Windows user can unprotect."""
+        crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
+        buf = ctypes.create_string_buffer(data, len(data))
+        src = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        out = _Blob()
+        fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+        if not fn(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):  # 0x1: no UI
+            raise BackupError("Windows couldn't protect the backup key")
+        try:
+            return ctypes.string_at(out.pbData, out.cbData)
+        finally:
+            kernel32.LocalFree(out.pbData)
 
 
-def protect_key(key: bytes) -> str:
-    return base64.b64encode(_dpapi(key, True)).decode()
+    def protect_key(key: bytes) -> str:
+        return base64.b64encode(_dpapi(key, True)).decode()
 
 
-def unprotect_key(stored: str) -> bytes:
-    return _dpapi(base64.b64decode(stored), False)
+    def unprotect_key(stored: str) -> bytes:
+        return _dpapi(base64.b64decode(stored), False)
+elif sys.platform == "darwin":
+    _KC_SERVICE = "dev.margin.pad.backup"
+    _KC_ACCOUNT = "offsite-key"
+
+
+    def protect_key(key: bytes) -> str:
+        encoded = base64.b64encode(key).decode()
+        r = subprocess.run(
+            ["security", "add-generic-password", "-U", "-s", _KC_SERVICE, "-a", _KC_ACCOUNT, "-w", encoded],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            raise BackupError("macOS Keychain couldn't store the backup key")
+        return "keychain:" + _KC_SERVICE
+
+
+    def unprotect_key(stored: str) -> bytes:
+        if not stored.startswith("keychain:"):
+            raise BackupError("Backup key must be unlocked from macOS Keychain")
+        r = subprocess.run(
+            ["security", "find-generic-password", "-s", _KC_SERVICE, "-a", _KC_ACCOUNT, "-w"],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0 or not r.stdout.strip():
+            raise BackupError("macOS Keychain couldn't read the backup key")
+        return base64.b64decode(r.stdout.strip())
+else:
+    def protect_key(key: bytes) -> str:
+        raise BackupError("Protected backup keys aren't supported on this OS")
+
+
+    def unprotect_key(stored: str) -> bytes:
+        raise BackupError("Protected backup keys aren't supported on this OS")
 
 
 # ------------------------------------------------------------------ second copy
@@ -121,7 +159,7 @@ def setup_offsite(cfg, folder: str, passphrase: str) -> None:
     folder = folder.strip().strip('"')
     if len(passphrase) < 8:
         raise BackupError("Use a passphrase of at least 8 characters")
-    p = Path(os.path.expandvars(folder))
+    p = Path(os.path.expanduser(os.path.expandvars(folder))) if sys.platform == "darwin" else Path(os.path.expandvars(folder))
     if not folder or not p.is_dir():
         raise BackupError("That folder doesn't exist")
     probe = p / ".margin-write-test"

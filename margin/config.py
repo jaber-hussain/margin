@@ -22,6 +22,8 @@ FROZEN = getattr(sys, "frozen", False)  # packed into margin-core.exe
 
 def _default_data_dir() -> Path:
     if FROZEN:
+        if sys.platform == "darwin":
+            return Path.home() / "Library" / "Application Support" / "Margin"
         return Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "Margin"
     return ROOT / "data"
 

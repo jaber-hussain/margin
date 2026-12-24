@@ -12,12 +12,11 @@ Privacy:
 
 from __future__ import annotations
 
-import ctypes
 import logging
 import re
+import sys
 import threading
 import time
-from ctypes import wintypes
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
@@ -38,138 +37,204 @@ HIDE_TITLE_EXES = {
 PRIVATE_MARKERS = ("inprivate", "incognito", "private browsing", "tor browser")
 LOCK_EXES = {"lockapp.exe", "logonui.exe"}
 
-# --------------------------------------------------------------- win32 bits
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-version = ctypes.WinDLL("version", use_last_error=True)
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    # --------------------------------------------------------------- win32 bits
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    version = ctypes.WinDLL("version", use_last_error=True)
 
 
-class LASTINPUTINFO(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
 
 
-user32.GetForegroundWindow.restype = wintypes.HWND
-user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
-user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-kernel32.OpenProcess.restype = wintypes.HANDLE
-kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
-kernel32.GetTickCount.restype = wintypes.DWORD
-WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-version.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
-version.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
-version.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.UINT)]
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetTickCount.restype = wintypes.DWORD
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    version.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+    version.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+    version.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.UINT)]
 
 
-def idle_seconds() -> float:
-    lii = LASTINPUTINFO()
-    lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
-    if not user32.GetLastInputInfo(ctypes.byref(lii)):
-        return 0.0
-    return ((kernel32.GetTickCount() - lii.dwTime) & 0xFFFFFFFF) / 1000.0
+    def idle_seconds() -> float:
+        lii = LASTINPUTINFO()
+        lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
+        if not user32.GetLastInputInfo(ctypes.byref(lii)):
+            return 0.0
+        return ((kernel32.GetTickCount() - lii.dwTime) & 0xFFFFFFFF) / 1000.0
 
 
-def _pid_of(hwnd) -> int:
-    pid = wintypes.DWORD()
-    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return pid.value
+    def _pid_of(hwnd) -> int:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value
 
 
-def _exe_path(pid: int) -> str:
-    h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not h:
-        return ""
-    try:
-        buf = ctypes.create_unicode_buffer(1024)
-        size = wintypes.DWORD(1024)
-        if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-            return buf.value
-        return ""
-    finally:
-        kernel32.CloseHandle(h)
+    def _exe_path(pid: int) -> str:
+        h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(1024)
+            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return buf.value
+            return ""
+        finally:
+            kernel32.CloseHandle(h)
 
 
-def _window_title(hwnd) -> str:
-    n = user32.GetWindowTextLengthW(hwnd)
-    if n <= 0:
-        return ""
-    buf = ctypes.create_unicode_buffer(n + 1)
-    user32.GetWindowTextW(hwnd, buf, n + 1)
-    return buf.value
+    def _window_title(hwnd) -> str:
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        return buf.value
 
 
-def _uwp_child_pid(hwnd, host_pid: int) -> int:
-    """Store apps run inside ApplicationFrameHost; find the real app's process."""
-    found = []
+    def _uwp_child_pid(hwnd, host_pid: int) -> int:
+        """Store apps run inside ApplicationFrameHost; find the real app's process."""
+        found = []
 
-    def cb(child, _lp):
-        pid = _pid_of(child)
-        if pid and pid != host_pid:
-            found.append(pid)
-            return False
-        return True
+        def cb(child, _lp):
+            pid = _pid_of(child)
+            if pid and pid != host_pid:
+                found.append(pid)
+                return False
+            return True
 
-    user32.EnumChildWindows(hwnd, WNDENUMPROC(cb), 0)
-    return found[0] if found else host_pid
-
-
-_name_cache: dict[str, str] = {}
+        user32.EnumChildWindows(hwnd, WNDENUMPROC(cb), 0)
+        return found[0] if found else host_pid
 
 
-def friendly_app_name(path: str) -> str:
-    """'C:\\...\\Code.exe' -> 'Visual Studio Code' (from the exe's version info)."""
-    if not path:
-        return "Unknown"
-    if path in _name_cache:
-        return _name_cache[path]
-    name = ""
-    try:
-        size = version.GetFileVersionInfoSizeW(path, None)
-        if size:
-            data = ctypes.create_string_buffer(size)
-            if version.GetFileVersionInfoW(path, 0, size, data):
-                ptr, ln = ctypes.c_void_p(), wintypes.UINT()
-                langs = []
-                if version.VerQueryValueW(data, r"\VarFileInfo\Translation", ctypes.byref(ptr), ctypes.byref(ln)) and ln.value:
-                    arr = ctypes.cast(ptr, ctypes.POINTER(wintypes.WORD * (ln.value // 2))).contents
-                    langs = [f"{arr[i]:04x}{arr[i + 1]:04x}" for i in range(0, len(arr), 2)]
-                for lang in langs + ["040904b0", "040904e4"]:
-                    for field in ("FileDescription", "ProductName"):
-                        if version.VerQueryValueW(data, rf"\StringFileInfo\{lang}\{field}", ctypes.byref(ptr), ctypes.byref(ln)) and ln.value:
-                            val = ctypes.wstring_at(ptr, ln.value).rstrip("\x00").strip()
-                            if val:
-                                name = val
-                                break
-                    if name:
-                        break
-    except Exception:
+    _name_cache: dict[str, str] = {}
+
+
+    def friendly_app_name(path: str) -> str:
+        """'C:\\...\\Code.exe' -> 'Visual Studio Code' (from the exe's version info)."""
+        if not path:
+            return "Unknown"
+        if path in _name_cache:
+            return _name_cache[path]
         name = ""
-    stem = Path(path).stem
-    if not name or len(name) > 40 or name.lower() in ("application", "launcher"):
-        name = stem[:1].upper() + stem[1:]
-    _name_cache[path] = name
-    return name
+        try:
+            size = version.GetFileVersionInfoSizeW(path, None)
+            if size:
+                data = ctypes.create_string_buffer(size)
+                if version.GetFileVersionInfoW(path, 0, size, data):
+                    ptr, ln = ctypes.c_void_p(), wintypes.UINT()
+                    langs = []
+                    if version.VerQueryValueW(data, r"\VarFileInfo\Translation", ctypes.byref(ptr), ctypes.byref(ln)) and ln.value:
+                        arr = ctypes.cast(ptr, ctypes.POINTER(wintypes.WORD * (ln.value // 2))).contents
+                        langs = [f"{arr[i]:04x}{arr[i + 1]:04x}" for i in range(0, len(arr), 2)]
+                    for lang in langs + ["040904b0", "040904e4"]:
+                        for field in ("FileDescription", "ProductName"):
+                            if version.VerQueryValueW(data, rf"\StringFileInfo\{lang}\{field}", ctypes.byref(ptr), ctypes.byref(ln)) and ln.value:
+                                val = ctypes.wstring_at(ptr, ln.value).rstrip("\x00").strip()
+                                if val:
+                                    name = val
+                                    break
+                        if name:
+                            break
+        except Exception:
+            name = ""
+        stem = Path(path).stem
+        if not name or len(name) > 40 or name.lower() in ("application", "launcher"):
+            name = stem[:1].upper() + stem[1:]
+        _name_cache[path] = name
+        return name
 
 
-def sample_foreground(own_pid: int) -> dict:
-    """What is in front right now: {'kind', 'exe', 'app', 'title'}."""
-    hwnd = user32.GetForegroundWindow()
-    if not hwnd:
-        return {"kind": "away", "exe": "", "app": "", "title": "Locked or no window"}
-    pid = _pid_of(hwnd)
-    path = _exe_path(pid)
-    exe = Path(path).name.lower() if path else ""
-    if exe == "applicationframehost.exe":
-        pid = _uwp_child_pid(hwnd, pid)
-        path = _exe_path(pid) or path
-        exe = Path(path).name.lower() if path else exe
-    if exe in LOCK_EXES:
-        return {"kind": "away", "exe": "", "app": "", "title": "Locked"}
-    title = _window_title(hwnd)
-    if pid == own_pid:
-        return {"kind": "active", "exe": "margin", "app": "Margin", "title": "Margin pad"}
-    app = friendly_app_name(path)
-    return {"kind": "active", "exe": exe, "app": app, "title": scrub_title(exe, title)}
+    def sample_foreground(own_pid: int) -> dict:
+        """What is in front right now: {'kind', 'exe', 'app', 'title'}."""
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return {"kind": "away", "exe": "", "app": "", "title": "Locked or no window"}
+        pid = _pid_of(hwnd)
+        path = _exe_path(pid)
+        exe = Path(path).name.lower() if path else ""
+        if exe == "applicationframehost.exe":
+            pid = _uwp_child_pid(hwnd, pid)
+            path = _exe_path(pid) or path
+            exe = Path(path).name.lower() if path else exe
+        if exe in LOCK_EXES:
+            return {"kind": "away", "exe": "", "app": "", "title": "Locked"}
+        title = _window_title(hwnd)
+        if pid == own_pid:
+            return {"kind": "active", "exe": "margin", "app": "Margin", "title": "Margin pad"}
+        app = friendly_app_name(path)
+        return {"kind": "active", "exe": exe, "app": app, "title": scrub_title(exe, title)}
+else:
+    _MAC_HIDE_TITLES = {
+        "keepassxc", "1password", "bitwarden", "dashlane", "lastpass", "enpass", "proton pass", "keychain access",
+    }
+    _MAC_LOCK_APPS = {"loginwindow", "screensaverengine"}
+
+
+    def idle_seconds() -> float:
+        if sys.platform != "darwin":
+            return 0.0
+        try:
+            import Quartz
+
+            return float(
+                Quartz.CGEventSourceSecondsSinceLastEventType(
+                    Quartz.kCGEventSourceStateCombinedSessionState,
+                    Quartz.kCGAnyInputEventType,
+                )
+            )
+        except Exception:
+            return 0.0
+
+
+    def friendly_app_name(path: str) -> str:
+        return Path(path).stem if path else "Unknown"
+
+
+    def sample_foreground(own_pid: int) -> dict:
+        """macOS foreground window via AppKit + Quartz (requires Screen Recording permission for titles)."""
+        if sys.platform != "darwin":
+            return {"kind": "away", "exe": "", "app": "", "title": "Unsupported OS"}
+        try:
+            import Quartz
+            from AppKit import NSWorkspace
+
+            front = NSWorkspace.sharedWorkspace().frontmostApplication()
+            if not front:
+                return {"kind": "away", "exe": "", "app": "", "title": "Locked or no window"}
+            pid = int(front.processIdentifier())
+            app = str(front.localizedName() or "Unknown")
+            exe = app.lower()
+            if exe in _MAC_LOCK_APPS:
+                return {"kind": "away", "exe": "", "app": "", "title": "Locked"}
+            if pid == own_pid:
+                return {"kind": "active", "exe": "margin", "app": "Margin", "title": "Margin pad"}
+            title = ""
+            wins = Quartz.CGWindowListCopyWindowInfo(
+                Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+                Quartz.kCGNullWindowID,
+            ) or []
+            for w in wins:
+                if int(w.get("kCGWindowOwnerPID", -1)) == pid and int(w.get("kCGWindowLayer", 0)) == 0:
+                    title = str(w.get("kCGWindowName") or "")
+                    if title:
+                        break
+            if exe in _MAC_HIDE_TITLES:
+                title = "(hidden)"
+            else:
+                title = scrub_title(exe, title or app)
+            return {"kind": "active", "exe": exe, "app": app, "title": title}
+        except Exception:
+            return {"kind": "away", "exe": "", "app": "", "title": "Unavailable"}
 
 
 def scrub_title(exe: str, title: str) -> str:

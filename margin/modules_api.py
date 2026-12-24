@@ -7,6 +7,8 @@ from datetime import datetime
 import logging
 import os
 import re
+import subprocess
+import sys
 import time
 
 from . import billing, brain, crm, fx, timesheet, toolkit
@@ -18,6 +20,15 @@ from .server import ApiError
 log = logging.getLogger("margin.modules")
 
 GENERIC_TABLES = {"snippets", "experiments", "reading", "payments"}
+
+
+def _open_path(path: str) -> None:
+    if sys.platform == "win32":
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
 
 
 class ModulesMixin:
@@ -447,7 +458,7 @@ class ModulesMixin:
         else:
             out.write_text(timesheet.to_html(ts, self.profile()), encoding="utf-8")
         if body.get("open", True):
-            os.startfile(str(out))
+            _open_path(str(out))
         return {"path": str(out), "hours": ts["total_hours"], "days": len(ts["days"])}
 
     def invoice_open(self, iid: int) -> dict:
@@ -456,7 +467,7 @@ class ModulesMixin:
         out = DATA_DIR / "invoices" / f"{inv['number']}.html"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(crm.invoice_html(inv, client, self.profile()), encoding="utf-8")
-        os.startfile(str(out))
+        _open_path(str(out))
         return {"path": str(out)}
 
     # ============================================================ toolkit

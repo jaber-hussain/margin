@@ -13,6 +13,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import urllib.request
@@ -51,10 +52,16 @@ class Voice:
 
     # -------------------------------------------------------------- state
     def exe(self) -> Path | None:
-        for name in ("whisper-cli.exe", "main.exe"):
+        names = ("whisper-cli.exe", "main.exe") if sys.platform == "win32" else ("whisper-cli", "main")
+        for name in names:
             hits = list((self.dir / "bin").rglob(name)) if (self.dir / "bin").is_dir() else []
             if hits:
                 return hits[0]
+        if sys.platform == "darwin":
+            for name in names:
+                found = shutil.which(name)
+                if found:
+                    return Path(found)
         return None
 
     def model(self) -> Path | None:
@@ -110,6 +117,24 @@ class Voice:
             raise VoiceError("Setup is already running")
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
+            if sys.platform == "darwin":
+                if not self.exe():
+                    if not shutil.which("brew"):
+                        raise VoiceError("Install whisper-cpp via Homebrew (`brew install whisper-cpp`), then try again")
+                    self.progress = {"state": "unpacking", "label": "whisper-cpp (Homebrew)"}
+                    r = subprocess.run(["brew", "install", "whisper-cpp"], capture_output=True, text=True, timeout=1800)
+                    if r.returncode != 0 and not self.exe():
+                        raise VoiceError("Installing whisper-cpp failed: " + (r.stderr or r.stdout)[-300:].strip())
+                (self.dir / "build.txt").write_text("metal")
+                want = "best" if build == "gpu" else "fast"
+                if self.model_key() != want and not (want == "fast" and self.model()):
+                    name, url, mb, _ = MODELS[want]
+                    self._download(url, self.dir / name, "speech model", mb)
+                    self.quick.stop()
+                if not self.exe():
+                    raise VoiceError("whisper-cli wasn't found after installing whisper-cpp")
+                self.progress = {"state": "done"}
+                return
             url, mb = BUILDS[build]
             z = self.dir / "whisper.zip"
             self._download(url, z, f"speech program ({build.upper()})", mb)
@@ -276,7 +301,8 @@ class QuickServer:
             if self.proc is None or self.proc.poll() is not None:
                 exe, model = self.voice.exe(), self.voice.model()
                 self.model = model
-                server = exe.parent / "whisper-server.exe" if exe else None
+                server_name = "whisper-server.exe" if sys.platform == "win32" else "whisper-server"
+                server = exe.parent / server_name if exe else None
                 if not server or not server.is_file() or not model:
                     return False
                 with socket.socket() as sk:

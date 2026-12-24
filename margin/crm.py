@@ -13,6 +13,7 @@ import hashlib
 import html
 import json
 import re
+import sys
 from datetime import date, datetime, timedelta
 
 from .db import Store, now_ts
@@ -187,6 +188,10 @@ EDITORS = {"code.exe", "cursor.exe", "windsurf.exe", "code - insiders.exe", "zed
            "webstorm64.exe", "sublime_text.exe", "devenv.exe"}
 TERMINALS = {"windowsterminal.exe", "wt.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "mintty.exe", "bash.exe",
              "conhost.exe", "alacritty.exe", "wezterm-gui.exe", "warp.exe", "tabby.exe", "hyper.exe"}
+if sys.platform == "darwin":
+    EDITORS = EDITORS | {"code", "visual studio code", "cursor", "windsurf", "zed", "pycharm", "intellij idea",
+                         "webstorm", "sublime text", "xcode"}
+    TERMINALS = TERMINALS | {"terminal", "iterm2", "alacritty", "wezterm", "warp", "tabby", "hyper", "kitty", "ghostty"}
 _PATH = re.compile(r"(?:[A-Za-z]:\\|/[a-z]/|~/)[^\s:>\]\[\"']*")
 _SEP = re.compile(r"\s+[-—–]\s+")
 

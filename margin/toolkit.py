@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from datetime import datetime
@@ -103,10 +104,11 @@ _gpu_fields = ["name", "utilization.gpu", "memory.used", "memory.total", "temper
 
 
 def gpu_stats() -> dict:
+    flags = 0x08000000 if os.name == "nt" else 0
     try:
         out = subprocess.run(
             ["nvidia-smi", f"--query-gpu={','.join(_gpu_fields)}", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5, creationflags=0x08000000,
+            capture_output=True, text=True, timeout=5, creationflags=flags,
         ).stdout.strip().splitlines()[0]
     except (OSError, IndexError, subprocess.TimeoutExpired):
         return {"available": False}
