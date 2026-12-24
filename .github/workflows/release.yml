@@ -1,4 +1,4 @@
-# Builds Margin-Setup.exe (Windows) and Margin-macOS-{arm64,x86_64}.dmg (macOS) on every version tag
+# Builds Margin-Setup.exe (Windows) and native arm64 and Intel macOS DMGs on every version tag
 # and attaches them to a GitHub Release.
 # Tags ending in "-mac" (e.g. v0.5.8-mac.2) build macOS only and publish as a pre-release without
 # replacing the Windows "Latest" release.
@@ -60,7 +60,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-15
             arch: arm64
           - os: macos-15-intel
             arch: x86_64
@@ -168,13 +168,13 @@ jobs:
           make_latest: false
           overwrite_files: true
           body: |
-            Universal macOS pre-release builds (unsigned, free distribution — no Apple Developer notarization):
+            macOS pre-release builds (unsigned, free distribution — no Apple Developer notarization):
 
             - **Apple Silicon (M1 / M2 / M3 / M4):** `Margin-macOS-arm64-${{ github.ref_name }}.dmg`
             - **Intel Macs:** `Margin-macOS-x86_64-${{ github.ref_name }}.dmg`
 
             ### Install & first launch
-            1. Open the `.dmg` matching your Mac and drag **Margin** to **Applications**.
+            1. Open the `.dmg` and drag **Margin** to **Applications**.
             2. On first launch, **right-click → Open** (or **System Settings → Privacy & Security → Open Anyway**).
             3. If macOS says *"Margin is damaged and can't be opened"*, run in Terminal:
                ```bash

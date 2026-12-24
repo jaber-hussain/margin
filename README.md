@@ -6,7 +6,7 @@
 
 <p align="center">
   A quiet pad in the margin of your screen: capture, reminders, your day, your clients and a local AI.<br>
-  Windows · Tauri + Python · runs fully on your own PC
+  Windows and macOS · Tauri + Python · runs locally on your computer
 </p>
 
 <p align="center">
@@ -25,12 +25,22 @@ juggle code, clients and too many tabs.
 
 ## Download
 
-Get **Margin-Setup.exe** from the [latest release](../../releases/latest). It installs per user and needs no admin rights.
-Windows may show *"Windows protected your PC"* because the installer isn't code-signed yet.
-Click **More info → Run anyway**.
+Get Margin from the [latest release](../../releases/latest):
 
-Requirements: Windows 10/11 (64-bit). For the local AI, an NVIDIA GPU with 8 GB+ VRAM is best. Smaller GPUs and
-CPUs get a smaller model.
+| Computer | Download |
+|---|---|
+| Windows 10/11 (64-bit) | `Margin-Setup-v0.5.9.exe` |
+| Apple Silicon Mac | `Margin-macOS-arm64-v0.5.9.dmg` |
+| Intel Mac | `Margin-macOS-x86_64-v0.5.9.dmg` |
+
+On Windows, the installer runs per user and needs no admin rights. Windows may show *"Windows protected your PC"*
+because the installer isn't code-signed yet; click **More info → Run anyway**.
+
+On macOS 12 or later, open the DMG and drag Margin to Applications. The Mac app is not notarized yet. On first
+launch, right-click Margin and choose **Open**, or use **System Settings → Privacy & Security → Open Anyway**.
+Grant Screen Recording permission for window titles in time tracking and Microphone permission for voice notes.
+
+For local AI on Windows, an NVIDIA GPU with 8 GB+ VRAM is best. Smaller GPUs and CPUs get a smaller model.
 
 ## What it does
 
@@ -53,7 +63,8 @@ CPUs get a smaller model.
 
 ## Privacy
 
-Everything is stored locally in `%APPDATA%\Margin` (SQLite), with a backup copy every day.
+Everything is stored locally in `%APPDATA%\Margin` on Windows or `~/Library/Application Support/Margin` on macOS
+(SQLite), with a backup copy every day.
 Uninstalling Margin leaves that folder alone.
 The AI, search, voice and timeline run on your PC; what you write and record isn't sent to any AI service.
 
