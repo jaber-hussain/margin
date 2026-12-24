@@ -19,6 +19,13 @@ ROOT = Path(__file__).resolve().parent.parent
 UI_DIR = Path(__file__).resolve().parent / "ui"
 FROZEN = getattr(sys, "frozen", False)  # packed into margin-core.exe
 
+if sys.platform == "darwin":
+    # Apps launched from Finder get a minimal PATH (/usr/bin:/bin:...); include Homebrew so brew, ollama, whisper-cli, git work.
+    _parts = os.environ.get("PATH", "").split(os.pathsep)
+    _extra = [p for p in ("/opt/homebrew/bin", "/usr/local/bin") if p not in _parts and Path(p).is_dir()]
+    if _extra:
+        os.environ["PATH"] = os.pathsep.join(_extra + [p for p in _parts if p])
+
 
 def _default_data_dir() -> Path:
     if FROZEN:

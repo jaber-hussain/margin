@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Margin uses the microphone for hold-to-talk voice notes and call recording. Audio stays on your Mac and is transcribed locally with whisper.cpp.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Margin reads window titles locally to group your time timeline by app and client. No screenshots or keystrokes are recorded.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Margin sends local desktop notifications for your reminders.</string>
+</dict>
+</plist>
