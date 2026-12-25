@@ -206,6 +206,8 @@ class Margin(ModulesMixin):
             "mode": self.pad.mode,
             "hotkey": self.shell_hotkey or _hotkey_label(self.cfg.hotkey),
             "settings": {
+                "privacy_review_pending": self.cfg.privacy_review_pending,
+                "onboarding_pending": self.cfg.onboarding_pending,
                 "phone_enabled": self.cfg.phone_enabled,
                 "phone_hide_text": self.cfg.phone_hide_text,
                 "ntfy_server": self.cfg.ntfy_server,
@@ -802,7 +804,37 @@ class Margin(ModulesMixin):
             "repeat_label": describe_repeat(p.repeat),
         }
 
+    def finish_onboarding(self, body: dict) -> dict:
+        if not self.cfg.onboarding_pending:
+            raise ApiError(409, "Setup is already complete.")
+        changes = {"onboarding_pending": False}
+        if body.get("skip") is not True:
+            if body.get("theme") not in ("system", "light", "dark") or body.get("placement") not in ("top", "left", "right"):
+                raise ApiError(400, "Choose a theme and a position.")
+            for key in ("work_start", "work_end"):
+                if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(body.get(key, ""))):
+                    raise ApiError(400, "Enter valid work hours.")
+            if body["work_start"] >= body["work_end"]:
+                raise ApiError(400, "Choose an end time after the start time.")
+            for key in ("tracking_enabled", "ai_enabled", "phone_enabled", "phone_hide_text"):
+                if not isinstance(body.get(key), bool):
+                    raise ApiError(400, "Check your privacy choices.")
+                changes[key] = body[key]
+            for key in ("theme", "placement", "work_start", "work_end"):
+                changes[key] = body[key]
+        self.cfg.save(changes=changes)
+        self.changed()
+        return self.state()["settings"]
+
     def update_settings(self, body: dict) -> dict:
+        privacy = {}
+        for key in ("phone_enabled", "phone_hide_text", "tracking_enabled", "ai_enabled", "privacy_review_pending"):
+            if key not in body:
+                continue
+            if not isinstance(body[key], bool):
+                raise ApiError(400, f"Expected true or false for {key}")
+            if key != "privacy_review_pending" or body[key] is False:
+                privacy[key] = body[key]
         if body.get("placement") in ("top", "right", "left"):
             self.cfg.placement = body["placement"]
         if body.get("theme") in ("system", "light", "dark"):
@@ -823,9 +855,8 @@ class Margin(ModulesMixin):
             if key in body and re.match(r"^\d{1,2}:\d{2}$", str(body[key]).strip()):
                 h, m = str(body[key]).strip().split(":")
                 setattr(self.cfg, key, f"{int(h):02d}:{int(m):02d}")
-        for key in ("phone_enabled", "phone_hide_text", "tracking_enabled", "ai_enabled", "island_autohide"):
-            if key in body:
-                setattr(self.cfg, key, bool(body[key]))
+        if "island_autohide" in body:
+            self.cfg.island_autohide = bool(body["island_autohide"])
         if body.get("voice_language") in VOICE_LANGUAGES:
             self.cfg.voice_language = body["voice_language"]
         if body.get("voice_urdu") in URDU_OUTPUT:
@@ -852,11 +883,13 @@ class Margin(ModulesMixin):
         if body.get("new_topic"):
             self.cfg.ntfy_topic = "margin-" + secrets.token_urlsafe(18).replace("_", "x").replace("-", "y").lower()
             self.store.x("UPDATE tasks SET phone_seq=NULL, phone_for=NULL")
-        self.cfg.save()
+        self.cfg.save(changes=privacy)
         self.changed()
         return self.state()["settings"]
 
     def phone_test(self) -> dict:
+        if not self.cfg.phone_enabled:
+            raise ApiError(409, "Turn on phone reminders before sending a test.")
         try:
             self._phone().test()
         except PhoneError as e:
@@ -973,9 +1006,16 @@ class Margin(ModulesMixin):
                 return False  # a game or video owns the GPU right now
         return True
 
-    def _need_ai(self) -> None:
+    def require_ai_enabled(self) -> None:
         if not self.cfg.ai_enabled:
             raise ApiError(409, "Local AI is turned off (Settings).")
+
+    def start_ai_setup(self) -> dict:
+        self.require_ai_enabled()
+        return self.ai_setup.start()
+
+    def _need_ai(self) -> None:
+        self.require_ai_enabled()
         if not self.ai_status.get("available"):
             self.ai_status = self.ai.status()
         if not self.ai_status.get("available"):

@@ -123,10 +123,9 @@ class Engine:
             if still_wanted:
                 continue
             try:
-                if phone is None:
-                    phone = self._any_phone()
-                if phone:
-                    phone.cancel(t["phone_seq"])
+                cancel_client = phone if phone is not None else self._any_phone()
+                if cancel_client:
+                    cancel_client.cancel(t["phone_seq"])
                 self.store.set_phone(t["id"], None, None)
             except PhoneError as e:
                 errors.append(str(e))
@@ -136,6 +135,9 @@ class Engine:
         scheduled = 0
         if phone is not None:
             for t in self.store.upcoming_reminders(now_i + MAX_AHEAD):
+                phone = self.phone_factory()
+                if phone is None:
+                    break
                 if t["remind_at"] - now_i < MIN_AHEAD:
                     continue  # fire_due() handles this one
                 if t["phone_for"] == t["remind_at"] and t["phone_seq"]:

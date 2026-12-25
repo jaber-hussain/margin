@@ -75,7 +75,7 @@ svg.i { width: 15px; height: 15px; flex: none; vertical-align: -3px; }
    ========================================================================== */
 #strip { display: none; }
 @media (max-width: 140px) {
-  #pad, #settings, #modal, .snack { display: none !important; }
+  #pad, #settings, #modal, #welcome, .snack { display: none !important; }
   #strip { display: flex; }
   body { border-left: 0; }
 }
@@ -110,7 +110,7 @@ html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) :i
 html[data-placement="top"] body:is([data-mode="strip"], [data-mode="tucked"]) #island { display: flex; }
 /* An open sheet (client, invoice, settings) stays open for when the card comes back, but must not cover the
    island or the strip: on a 5 px window its top edge would hide the handle and swallow the hover. */
-body:is([data-mode="strip"], [data-mode="tucked"]) :is(#modal, #settings) { display: none !important; }
+body:is([data-mode="strip"], [data-mode="tucked"]) :is(#modal, #settings, #welcome) { display: none !important; }
 #island {
   align-items: center; gap: 7px; width: 100%; height: 100vh; padding: 0 10px 0 8px; border: 1px solid var(--t-island-border); border-top: 0;
   border-radius: 0 0 14px 14px; background: var(--t-island); color: var(--t-island-text); font-size: var(--t-fs-meta);

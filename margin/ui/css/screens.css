@@ -226,6 +226,14 @@ textarea.code, .field textarea.code, .sheet .form textarea.code { font: var(--t-
 .st-i { flex: none; display: grid; place-items: center; width: 24px; color: var(--t-text-2); }
 .st-i svg.i { width: 18px; height: 18px; }
 .sheet .st-p { margin: 0 0 var(--t-s2); font-size: var(--t-fs-section); line-height: 20px; color: var(--t-text-2); }
+#welcome-step { color: var(--t-primary); margin: var(--t-s2) 0 var(--t-s4); }
+#welcome .field { min-width: 0; margin: var(--t-s2) 0; }
+#welcome .st-two + .c-hint { margin-top: var(--t-s1); }
+#welcome .c-acts { margin-top: var(--t-s4); }
+#welcome-next { flex: 1; }
+#welcome-phone-options { padding-left: 26px; }
+#welcome-error:empty { display: none; }
+#welcome-skip { flex-shrink: 0; }
 .st-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--t-s3); }
 .sheet .st-two + .c-hint { margin-top: calc(var(--t-s2) * -1); }
 .st-steps { margin: var(--t-s2) 0; padding-left: 20px; font-size: var(--t-fs-section); line-height: 22px; color: var(--t-text-2); }

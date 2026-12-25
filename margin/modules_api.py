@@ -537,6 +537,7 @@ class ModulesMixin:
 
     # ============================================================= search
     def search(self, q: str) -> dict:
+        self.require_ai_enabled()
         idx = self.search_index
         if not idx.ready():
             raise ApiError(503, "Search model not installed (run: ollama pull nomic-embed-text)")

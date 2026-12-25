@@ -92,10 +92,17 @@
     if (!S) return;
     // The window's mode comes from the Tauri shell (margin.onMode). In a plain browser (dev) show the open pad.
     if (!TAURI) document.body.dataset.mode = "peek";
+    if (S.settings.onboarding_pending && !welcomeShown) showWelcome();
     renderClock();
     renderStrip();
     renderIsland();
     renderAlerts();
+    $("privacy-review").classList.toggle("hidden", !S.settings.privacy_review_pending);
+    if (S.settings.privacy_review_pending) {
+      $("privacy-summary").textContent = privacySummary(S.settings) + (S.settings.phone_enabled
+        ? S.settings.phone_hide_text ? ". Notifications use generic text via ntfy." : ". Reminder titles and weekly excerpts go to ntfy."
+        : ".");
+    }
     renderAISetup();
     renderFocus();
     renderVoiceSettings();
@@ -941,6 +948,7 @@
     ], (id) => (id === "settings" ? openSettings() : switchTab(id)));
   });
   window.addEventListener("keydown", (e) => {
+    if (welcomeOpen()) return;
     if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-7]$/.test(e.code)) {
       e.preventDefault(); switchTab(TAB_ORDER[Number(e.code.slice(5)) - 1]);
     }
@@ -997,11 +1005,12 @@
   document.addEventListener("mouseenter", () => clearTimeout(leaveTimer));
   window.addEventListener("blur", () => {
     setTimeout(() => {
-      if (document.body.dataset.mode === "peek" && !cap.value.trim() && $("settings").classList.contains("hidden")) setMode(closedMode());
+      if (!welcomeOpen() && document.body.dataset.mode === "peek" && !cap.value.trim() && $("settings").classList.contains("hidden")) setMode(closedMode());
     }, 200);
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && document.activeElement !== cap) {
+      if (welcomeOpen()) return finishWelcome(true);
       if (!$("modal").classList.contains("hidden")) return;  // Esc closes the open sheet, not the pad
       if (!$("settings").classList.contains("hidden")) return stPage ? showPage("") : closeSettings();
       collapse();
@@ -1009,8 +1018,81 @@
   });
 
   function focusCapture() {
+    if (welcomeOpen()) return $("welcome-title").focus();
     hoverOpened = false;
     setTimeout(() => { cap.focus(); cap.select(); }, 60);
+  }
+
+  // Keep the draft in the sheet until Finish. Background refreshes must
+  // neither reset choices nor commit consent.
+  let welcomeShown = false, savingWelcome = false;
+  const welcomeOpen = () => !$("welcome").classList.contains("hidden");
+  function showWelcome() {
+    welcomeShown = true;
+    $("welcome-key").textContent = S.hotkey;
+    $("welcome-theme").value = S.settings.theme;
+    $("welcome-placement").value = S.settings.placement;
+    $("welcome-start").value = S.settings.work_start;
+    $("welcome-end").value = S.settings.work_end;
+    $("pad").inert = true;
+    $("welcome").classList.remove("hidden");
+    focusPad(false).then(() => $("welcome-title").focus());
+  }
+  function welcomeStep(privacy) {
+    $("welcome-look").classList.toggle("hidden", privacy);
+    $("welcome-privacy").classList.toggle("hidden", !privacy);
+    $("welcome-back").classList.toggle("hidden", !privacy);
+    $("welcome-title").textContent = privacy ? "Your privacy" : "Welcome to Margin";
+    $("welcome-step").textContent = privacy ? "2 of 2 · Optional features" : "1 of 2 · Your workspace";
+    $("welcome-next").textContent = privacy ? "Save and start" : "Continue";
+    $("welcome-error").textContent = "";
+    $("welcome").querySelector(".sheet-body").scrollTop = 0;
+    $("welcome-title").focus();
+  }
+  $("welcome-phone").addEventListener("change", () => {
+    $("welcome-phone-options").classList.toggle("hidden", !$("welcome-phone").checked);
+  });
+  $("welcome-skip").addEventListener("click", () => finishWelcome(true));
+  $("welcome-back").addEventListener("click", () => welcomeStep(false));
+  $("welcome-next").addEventListener("click", () => {
+    if (!$("welcome-privacy").classList.contains("hidden")) return finishWelcome(false);
+    const start = $("welcome-start").value, end = $("welcome-end").value;
+    if (!start || !end || start >= end) {
+      $("welcome-error").textContent = "Choose an end time after the start time.";
+      return;
+    }
+    welcomeStep(true);
+  });
+  async function finishWelcome(skip) {
+    if (savingWelcome) return;
+    savingWelcome = true;
+    const placement = S.settings.placement;
+    const choices = skip ? { skip: true } : {
+      theme: $("welcome-theme").value, placement: $("welcome-placement").value,
+      work_start: $("welcome-start").value, work_end: $("welcome-end").value,
+      tracking_enabled: $("welcome-track").checked, ai_enabled: $("welcome-ai").checked,
+      phone_enabled: $("welcome-phone").checked,
+      phone_hide_text: $("welcome-phone").checked ? $("welcome-hide").checked : S.settings.phone_hide_text,
+    };
+    $("welcome").querySelectorAll("button,input,select").forEach(el => el.disabled = true);
+    try {
+      S.settings = await api("POST", "/api/onboarding", choices);
+    } catch (err) {
+      $("welcome-error").textContent = "Couldn't save setup. " + err.message;
+      return;
+    } finally {
+      savingWelcome = false;
+      $("welcome").querySelectorAll("button,input,select").forEach(el => el.disabled = false);
+    }
+    $("welcome").classList.add("hidden");
+    $("pad").inert = false;
+    applyTheme(S.settings.theme, false);
+    if (TAURI && placement !== S.settings.placement) {
+      try { await TAURI.invoke("set_placement", { placement: S.settings.placement }); }
+      catch { toastMsg("Restart Margin to apply your screen edge."); }
+    }
+    await refresh(true);
+    await focusPad(true);
   }
 
   // ---------------------------------------------------------------- glass
@@ -1066,12 +1148,29 @@
 
   // The list of pages, each with what it's set to now. Opening one hides the list; ← or Esc brings it back.
   let stPage = "", stFrom = null;
+  function privacySummary(st) {
+    return `Activity ${st.tracking_enabled ? "on" : "off"} · Phone push ${st.phone_enabled ? "on" : "off"} · AI ${st.ai_enabled ? "on" : "off"}`;
+  }
+  $("privacy-open").addEventListener("click", () => openSettings("privacy"));
+  document.querySelectorAll("[data-privacy-page]").forEach((button) => {
+    button.addEventListener("click", () => showPage(button.dataset.privacyPage));
+  });
+  async function finishReview() {
+    try {
+      await api("POST", "/api/settings", { privacy_review_pending: false });
+      if (stPage === "privacy") showPage("");
+      await refresh();
+    } catch (err) { toastMsg(err.message); }
+  }
+  $("privacy-keep").addEventListener("click", finishReview);
+  $("privacy-done").addEventListener("click", finishReview);
   function pages() {
     const st = S.settings, ai = S.ai, v = S.voice || {};
     const theme = { system: "Follows Windows", light: "Light", dark: "Dark" }[themePref];
     const folders = (st.git_roots || []).length;
     return [
       ["Margin", [["look", "Appearance", "palette", `${theme} · ${{ top: "top", right: "right edge", left: "left edge" }[st.placement || "top"]}${st.glass === false ? "" : " · glass"}`],
+        ["privacy", "Privacy", "eye", privacySummary(st)],
         ["keys", "Shortcuts", "keyboard", `${S.hotkey.split("+").map((k) => k[0].toUpperCase() + k.slice(1)).join("+")} to capture`]]],
       ["On this PC", [["ai", "Local AI", "sparkles", !st.ai_enabled ? "Off" : ai.available ? `On · ${ai.model}` : ["Not ready", "warn"]],
         ["voice", "Voice", "mic", v.ready ? "Ready" : v.state === "error" ? ["Setup stopped", "warn"] : "Not set up"],
@@ -1081,7 +1180,7 @@
         ["commits", "Commits in your standup", "code", folders ? `${folders} folder${folders === 1 ? "" : "s"}${st.github_enabled ? " · GitHub" : ""}` : "No folders yet"]]],
       ["Phone", [["phone", "iPhone reminders", "phone", !st.phone_enabled ? "Off" : S.phone_status.ok === false ? ["Offline, will retry", "warn"] : "On"]]],
       ["Your data", [["backups", "Backups", "database", S.backup.restore_pending ? ["Restore waiting for a restart", "warn"] : S.backup.offsite_error ? ["Second copy has a problem", "warn"] : S.backup.last_day ? `Last one ${S.backup.last_day === isoDay(0) ? "today" : S.backup.last_day === isoDay(-1) ? "yesterday" : S.backup.last_day}` : ["No backup yet", "warn"]],
-        ["import", "Import notes", "note", "From Sticky Notes or any text"], ["data", "Data folder", "folder", "Everything stays on this PC"]]],
+        ["import", "Import notes", "note", "From Sticky Notes or any text"], ["data", "Data folder", "folder", "Open local files"]]],
     ];
   }
   const hour = (hm) => { const [h, m] = hm.split(":").map(Number); return `${h % 12 || 12}${m ? ":" + pad2(m) : ""} ${h >= 12 ? "PM" : "AM"}`; };
@@ -1111,6 +1210,13 @@
     renderIndex();
     $("st-topic").textContent = st.ntfy_topic;
     $("st-phone").checked = st.phone_enabled;
+    $("b-test").disabled = !st.phone_enabled;
+    $("privacy-done").classList.toggle("hidden", !st.privacy_review_pending);
+    const privacyLabels = { activity: ["Activity", st.tracking_enabled], phone: ["Phone push", st.phone_enabled], ai: ["AI", st.ai_enabled] };
+    document.querySelectorAll("[data-privacy-page]").forEach((button) => {
+      const [label, on] = privacyLabels[button.dataset.privacyPage];
+      button.textContent = `${label} ${on ? "on" : "off"} · Manage`;
+    });
     $("st-hide").checked = st.phone_hide_text;
     $("st-track").checked = st.tracking_enabled;
     if (document.activeElement !== $("st-work-start")) $("st-work-start").value = st.work_start || "09:00";
@@ -1204,9 +1310,22 @@
     stFrom = null;
   }
   $("b-settings-close").addEventListener("click", closeSettings);
-  $("st-phone").addEventListener("change", (e) => api("POST", "/api/settings", { phone_enabled: e.target.checked }).then(() => refresh()));
-  $("st-hide").addEventListener("change", (e) => api("POST", "/api/settings", { phone_hide_text: e.target.checked }).then(() => refresh()));
-  $("st-track").addEventListener("change", (e) => api("POST", "/api/settings", { tracking_enabled: e.target.checked }).then(() => refresh()));
+  for (const [id, key] of Object.entries({ "st-phone": "phone_enabled", "st-hide": "phone_hide_text",
+    "st-track": "tracking_enabled", "st-ai": "ai_enabled" })) {
+    const control = $(id);
+    control.addEventListener("change", async () => {
+      control.disabled = true;
+      try {
+        S.settings = await api("POST", "/api/settings", { [key]: control.checked });
+      } catch (err) {
+        control.checked = S.settings[key];
+        toastMsg("Could not save privacy settings. Check your data folder and try again.");
+      } finally {
+        control.disabled = false;
+        await refresh();
+      }
+    });
+  }
   $("st-glass").addEventListener("change", async (e) => {
     applyGlass(e.target.checked, Number($("st-glass-level").value));
     await api("POST", "/api/settings", { glass: e.target.checked }); refresh();
@@ -1241,7 +1360,6 @@
     await api("POST", "/api/settings", { github_token: t }); $("st-gh-token").value = ""; toastMsg("Token saved on this PC"); refresh();
   });
   $("b-gh-clear").addEventListener("click", async () => { await api("POST", "/api/settings", { github_token: "" }); toastMsg("Token removed"); refresh(); });
-  $("st-ai").addEventListener("change", (e) => api("POST", "/api/settings", { ai_enabled: e.target.checked }).then(() => refresh()));
   $("b-ai-unload").addEventListener("click", async () => {
     try { await api("POST", "/api/ai/unload"); toastMsg("GPU memory freed"); } catch (e) { toastMsg(e.message); }
     refresh();
@@ -1338,7 +1456,7 @@
   window.margin = {
     refresh,
     focusCapture,
-    voiceKey(on) { voiceToggle(!!on, true); },
+    voiceKey(on) { if (!welcomeOpen()) voiceToggle(!!on, true); },
     onMode(mode) {
       document.body.dataset.mode = mode;
       $("b-pin").setAttribute("aria-pressed", String(mode === "docked"));

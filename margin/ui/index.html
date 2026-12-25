@@ -77,6 +77,14 @@
   <div class="scroll" id="scroll">
     <div id="banners">
       <section id="alerts"></section>
+      <section id="privacy-review" class="c-card hidden" aria-label="Privacy review">
+        <b>Review your privacy settings</b>
+        <p class="c-meta" id="privacy-summary"></p>
+        <div class="c-acts">
+          <button type="button" class="c-btn c-btn-primary c-h32" id="privacy-open">Review settings</button>
+          <button type="button" class="c-btn c-btn-secondary c-h32" id="privacy-keep">Keep settings</button>
+        </div>
+      </section>
       <section id="focus"></section>
       <section id="meeting-bar"></section>
       <section class="an hidden" id="answer" aria-live="polite">
@@ -113,6 +121,49 @@
   </footer>
 </main>
 
+<div class="sheet hidden" id="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+  <div class="sheet-head">
+    <h2 id="welcome-title" tabindex="-1">Welcome to Margin</h2>
+    <button type="button" class="c-btn c-btn-ghost c-h32" id="welcome-skip">Skip setup</button>
+  </div>
+  <div class="sheet-body">
+    <p class="c-meta" id="welcome-step">1 of 2 · Your workspace</p>
+    <section id="welcome-look">
+      <p class="st-p">Keep your next task, notes and reminders at the edge of your screen. Open Margin with <kbd id="welcome-key"></kbd> from any app.</p>
+      <div class="st-two">
+        <label class="field">Theme<select id="welcome-theme">
+          <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+        </select></label>
+        <label class="field">Screen edge<select id="welcome-placement">
+          <option value="top">Top</option><option value="left">Left</option><option value="right">Right</option>
+        </select></label>
+        <label class="field">Work starts<input type="time" id="welcome-start" required></label>
+        <label class="field">Work ends<input type="time" id="welcome-end" required></label>
+      </div>
+      <p class="c-hint">Margin uses these hours to plan your day. You can change everything later in Settings.</p>
+    </section>
+    <section id="welcome-privacy" class="hidden">
+      <p class="st-p">Notes and tasks are saved on this device. All three features below are optional.</p>
+      <label class="c-switch"><input type="checkbox" id="welcome-track"><span>Track my activity</span>
+        <span class="c-hint">Save app names, window titles and time spent locally. Titles may include private details. No screenshots or keystrokes.</span></label>
+      <label class="c-switch"><input type="checkbox" id="welcome-ai"><span>Use local AI</span>
+        <span class="c-hint">Ollama can process notes, tasks and activity on this device. You choose when to download models.</span></label>
+      <label class="c-switch"><input type="checkbox" id="welcome-phone"><span>Send phone reminders</span>
+        <span class="c-hint">ntfy.sh receives delivery times and notifications even before you connect a phone. Text is hidden by default.</span></label>
+      <div class="hidden" id="welcome-phone-options">
+        <label class="c-switch"><input type="checkbox" id="welcome-hide" checked><span>Hide notification text</span>
+          <span class="c-hint">Keep this on to send “Reminder” instead of reminder titles and weekly report excerpts. Connect your phone in Settings → iPhone reminders.</span></label>
+      </div>
+      <p class="c-hint">After setup, try typing “todo: Plan my week” in the capture box.</p>
+    </section>
+    <p class="late" id="welcome-error" role="alert"></p>
+    <div class="c-acts">
+      <button type="button" class="c-btn c-btn-secondary c-h38 hidden" id="welcome-back">Back</button>
+      <button type="button" class="c-btn c-btn-primary c-h38" id="welcome-next">Continue</button>
+    </div>
+  </div>
+</div>
+
 <!-- ============ SETTINGS: a list of pages; app.js fills the list and shows one page at a time ============ -->
 <div class="sheet hidden" id="settings" role="dialog" aria-modal="true" aria-labelledby="st-title">
   <div class="sheet-head">
@@ -124,6 +175,23 @@
   </div>
   <div class="sheet-body" id="st-body">
     <div id="st-index"></div>
+
+    <section class="hidden" data-page="privacy">
+      <p class="st-p">Margin stores notes, tasks, client details and activity in a database on this device. Turning a feature off keeps your saved history.</p>
+      <div class="c-sec"><h3 class="c-sec-t">Activity</h3></div>
+      <p class="st-p">Tracking records the active app, window title and time spent. Window titles can include client names. Margin takes no screenshots and records no keystrokes.</p>
+      <button type="button" class="c-link" data-privacy-page="activity">Activity settings</button>
+      <div class="c-sec"><h3 class="c-sec-t">Phone</h3></div>
+      <p class="st-p">Phone pushes send reminder titles, delivery times and weekly report excerpts through ntfy, even before you subscribe. Hide text to send generic notifications. The phone inbox separately reads messages from ntfy.</p>
+      <button type="button" class="c-link" data-privacy-page="phone">Phone settings</button>
+      <div class="c-sec"><h3 class="c-sec-t">AI and microphone</h3></div>
+      <p class="st-p">AI can process notes, tasks and activity through Ollama on this device by default. Setup downloads models. A custom server or cloud model may receive your content.</p>
+      <button type="button" class="c-link" data-privacy-page="ai">AI settings</button>
+      <p class="st-now">Only starting a voice note or call recording opens the microphone. Transcription runs locally. Margin keeps the last voice clip for playback.</p>
+      <div class="c-sec"><h3 class="c-sec-t">Other connections</h3></div>
+      <p class="st-p">Connected calendars and GitHub sync with their providers. Rate updates send currency codes. Backup folders may sync through your cloud provider.</p>
+      <div class="c-acts"><button type="button" class="c-btn c-btn-primary c-h32" id="privacy-done">Finish review</button></div>
+    </section>
 
     <section class="hidden" data-page="look">
       <div class="c-sec"><h3 class="c-sec-t" id="st-l-theme">Theme</h3></div>
@@ -171,7 +239,7 @@
     </section>
 
     <section class="hidden" data-page="ai">
-      <p class="st-p">Runs on your own GPU through Ollama. Nothing is sent to the internet. It reads what you type, explains your day, writes your morning brief and answers questions that start with <code>?</code>.</p>
+      <p class="st-p">Ollama can process your notes, tasks and activity for search, briefs and answers. Setup downloads models. Use a local model on this device to keep your content here.</p>
       <label class="c-switch"><input type="checkbox" id="st-ai"><span>Use local AI</span></label>
       <p class="st-now" id="st-ai-status"></p>
       <div id="st-ai-setup"></div>
@@ -248,9 +316,9 @@
     </section>
 
     <section class="hidden" data-page="phone">
-      <p class="st-p">Your iPhone gets every reminder, even when this PC is off. Margin schedules each one through ntfy, up to 3 days ahead.</p>
+      <p class="st-p">When enabled, Margin sends reminder titles and weekly report excerpts to ntfy, even without a phone subscribed. Reminders can be scheduled up to 3 days ahead. Turning this off asks ntfy to cancel pending reminders when online.</p>
       <label class="c-switch"><input type="checkbox" id="st-phone"><span>Send reminders to my phone</span></label>
-      <label class="c-switch"><input type="checkbox" id="st-hide"><span>Hide the text on the phone</span><span class="c-hint">It only says “Reminder”.</span></label>
+      <label class="c-switch"><input type="checkbox" id="st-hide"><span>Hide notification text</span><span class="c-hint">New pushes say “Reminder”. Previously scheduled messages may still contain text.</span></label>
       <div class="c-sec"><h3 class="c-sec-t">Set up your phone</h3></div>
       <ol class="st-steps">
         <li>Install <b>ntfy</b> from the App Store (free).</li>
@@ -276,7 +344,7 @@
     </section>
 
     <section class="hidden" data-page="backups">
-      <p class="st-p">A copy of everything is saved once a day. The last 30 are kept.</p>
+      <p class="st-p">Daily backups cover your database. Settings and audio files are separate. Margin also saves a local recovery copy before database upgrades.</p>
       <label class="field">Backup folder<input id="st-backup-dir" data-save="backup_dir" placeholder="The data folder"></label>
       <p class="st-now" id="st-backup-last"></p>
       <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="b-backup">Back up now</button></div>

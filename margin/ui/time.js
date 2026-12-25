@@ -38,7 +38,7 @@
       : new Date(isoDay(T.offset) + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
     const link = (act, text, menu = "") => `<button type="button" class="tm-pill-a" data-tm="${act}" ${menu}>${text}</button>`;
     const pill = T.offset !== 0 ? C.button("Today", { kind: "ghost", attrs: 'data-tm="today"' })
-      : !a.enabled ? `<span class="tm-pill"><i></i>Recording off · ${link("enable", "Turn on")}</span>`
+      : !a.enabled ? `<span class="tm-pill"><i></i>Recording off · ${link("enable", "Settings")}</span>`
       : a.paused_until ? `<span class="tm-pill"><i></i>Paused until ${at(a.paused_until)} · ${link("resume", "Resume")}</span>`
       : `<span class="tm-pill on"><i></i>Recording · ${link("pause", "Pause", 'aria-haspopup="menu" aria-expanded="false"')}</span>`;
     return `<div class="tm-head">
@@ -270,7 +270,7 @@
     prev: () => go(T.offset - 1), next: () => go(T.offset + 1), today: () => go(0),
     pause: (b) => (b.getAttribute("aria-expanded") === "true" ? C.closeMenu() : pauseMenu(b)),
     resume: async () => { await api("POST", "/api/activity/pause", { minutes: 0 }); M.refresh(); },
-    enable: async () => { await api("POST", "/api/settings", { tracking_enabled: true }); M.refresh(); },
+    enable: () => M.openSettings("activity"),
     sort: () => { T.sortOpen = !T.sortOpen; render(true); },
     pick: (b) => (b.getAttribute("aria-expanded") === "true" ? C.closeMenu() : pick(b)),
     log: () => { T.logOpen = !T.logOpen; T.editing = null; render(true); },

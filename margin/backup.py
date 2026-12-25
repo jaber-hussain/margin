@@ -217,6 +217,7 @@ def list_backups(store: Store, cfg) -> list[dict]:
     seen, out = set(), []
     places = [(Path(cfg.backup_dir) if cfg.backup_dir else None, "daily copy"),
               (store.path.parent / "backups", "daily copy"),
+              (store.path.parent / "backups" / "upgrades", "before upgrade"),
               (Path(cfg.offsite_dir) if cfg.offsite_dir else None, "encrypted copy")]
     for folder, kind in places:
         if not folder or not folder.is_dir():
@@ -234,7 +235,7 @@ def list_backups(store: Store, cfg) -> list[dict]:
 
 def _check_db(path: Path) -> dict:
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         try:
             ok = con.execute("PRAGMA integrity_check").fetchone()[0]
             version = con.execute("PRAGMA user_version").fetchone()[0]

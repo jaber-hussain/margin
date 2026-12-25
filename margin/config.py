@@ -62,7 +62,9 @@ class Config:
     # Phone push (ntfy). Topic is generated on first run.
     ntfy_server: str = "https://ntfy.sh"
     ntfy_topic: str = ""
-    phone_enabled: bool = True
+    privacy_review_pending: bool = False
+    onboarding_pending: bool = False
+    phone_enabled: bool = False
     phone_hide_text: bool = False
     inbox_enabled: bool = False  # let the phone send notes, tasks and reminders to Margin
     inbox_topic: str = ""         # a second, private ntfy topic just for that
@@ -71,10 +73,10 @@ class Config:
     distractions: str = ""      # words for sites/apps that pull you off a focus block ("" = the usual ones)
     work_start: str = "09:00"   # your work day, for "free hours" in the day planner
     work_end: str = "18:00"
-    tracking_enabled: bool = True
+    tracking_enabled: bool = False
     activity_keep_days: int = 180
     # Local AI (Ollama on this PC)
-    ai_enabled: bool = True
+    ai_enabled: bool = False
     ai_model: str = ""          # empty = best installed model
     ai_keep_alive: str = "10m"  # how long the model stays in VRAM after use
     ai_url: str = "http://127.0.0.1:11434"
@@ -87,25 +89,43 @@ class Config:
     github_token: str = ""                          # empty = use the GitHub CLI's sign-in
     extra: dict = field(default_factory=dict)
 
-    def save(self) -> None:
+    def save(self, *, changes: dict | None = None) -> None:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         with _saving:  # two settings saved at the same moment would fight over the temporary file
             tmp = CONFIG_FILE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+            settings = {**getattr(self, "_unknown", {}), **asdict(self), **(changes or {})}
+            tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
             tmp.replace(CONFIG_FILE)
+            # Background workers must only see consent after the write succeeds.
+            for key, value in (changes or {}).items():
+                setattr(self, key, value)
 
 
 def load_config() -> Config:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     cfg = Config()
-    if CONFIG_FILE.exists():
-        try:
-            raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))  # tolerate a BOM from Notepad/PowerShell
-            for k, v in raw.items():
-                if hasattr(cfg, k):
-                    setattr(cfg, k, v)
-        except (OSError, ValueError):
-            pass
+    try:
+        saved = CONFIG_FILE.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        # Decide before Store creates the database. Old configs lack the flag
+        # and default to skipping setup, including after a reinstall.
+        cfg.privacy_review_pending = any((DATA_DIR / name).exists() for name in
+                                         ("margin.db", "restore-pending.db", "backups"))
+        cfg.onboarding_pending = not cfg.privacy_review_pending
+    else:
+        # Never replace a damaged or unreadable file with fresh defaults.
+        raw = json.loads(saved)
+        if not isinstance(raw, dict):
+            raise ValueError("Expected a settings object in config.json")
+        cfg.privacy_review_pending = True
+        cfg._unknown = {}
+        for key, value in raw.items():
+            if key in Config.__dataclass_fields__:
+                if isinstance(getattr(cfg, key), bool) and not isinstance(value, bool):
+                    raise ValueError(f"Invalid boolean setting in config.json: {key}")
+                setattr(cfg, key, value)
+            else:
+                cfg._unknown[key] = value
     if cfg.open_width == 380:  # the width before the redesign; there was never a setting for it
         cfg.open_width = 420
     if not cfg.ntfy_topic:

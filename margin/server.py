@@ -77,6 +77,7 @@ def build_routes(app: "Margin") -> list[Route]:
 
     add("POST", "/api/when", lambda body: app.parse_when(body.get("text", "")))
     add("POST", "/api/settings", lambda body: app.update_settings(body))
+    add("POST", "/api/onboarding", lambda body: app.finish_onboarding(body))
     add("POST", "/api/phone/test", lambda body: app.phone_test())
     add("POST", "/api/backup/now", lambda body: app.backup_now())
     add("POST", "/api/import/text", lambda body: app.import_text(body.get("text", "")))
@@ -102,7 +103,7 @@ def build_routes(app: "Margin") -> list[Route]:
     add("POST", "/api/ai/unload", lambda body: app.ai_unload())
     add("POST", "/api/ai/warm", lambda body: app.ai_warm())
     add("GET", "/api/ai/setup", lambda body: app.ai_setup.status())
-    add("POST", "/api/ai/setup", lambda body: app.ai_setup.start())
+    add("POST", "/api/ai/setup", lambda body: app.start_ai_setup())
 
     # client hunt
     add("GET", "/api/clients", lambda body: app.clients_overview())

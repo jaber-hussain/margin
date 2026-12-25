@@ -11,7 +11,9 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
+from uuid import uuid4
 from typing import Any
 
 MIGRATIONS: list[str] = [
@@ -350,22 +352,46 @@ class Store:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.execute("PRAGMA busy_timeout=5000")
-        self._migrate()
+        try:
+            self._migrate()
+        except Exception:
+            self.conn.close()
+            raise
 
     # ------------------------------------------------------------------ basics
     def _migrate(self) -> None:
         with self.lock:
             version = self.conn.execute("PRAGMA user_version").fetchone()[0]
-            for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
-                self.conn.execute("BEGIN")
+            if version > len(MIGRATIONS):
+                raise RuntimeError("This database needs a newer version of Margin.")
+            if version == len(MIGRATIONS):
+                return
+            if str(self.path) != ":memory:" and (version or self.conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table'").fetchone()):
+                # SQLite backup includes committed data still in the WAL. Keep
+                # upgrade snapshots outside daily backup rotation.
+                folder = self.path.parent / "backups" / "upgrades"
+                dest = folder / f"margin-v{version}-{now_ts()}-{uuid4().hex[:8]}.db"
+                temp = dest.with_suffix(".tmp")
                 try:
+                    self.backup_to(temp)
+                    with closing(sqlite3.connect(str(temp))) as copy:
+                        if (copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
+                                or copy.execute("PRAGMA user_version").fetchone()[0] != version):
+                            raise RuntimeError("Could not verify the pre-upgrade backup.")
+                    temp.replace(dest)
+                finally:
+                    temp.unlink(missing_ok=True)
+            self.conn.execute("BEGIN")
+            try:
+                for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
                     for statement in _split(sql):
                         self.conn.execute(statement)
                     self.conn.execute(f"PRAGMA user_version={i}")
-                    self.conn.execute("COMMIT")
-                except Exception:
-                    self.conn.execute("ROLLBACK")
-                    raise
+                self.conn.execute("COMMIT")
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
 
     def q(self, sql: str, args: tuple | list = ()) -> list[dict[str, Any]]:
         with self.lock:

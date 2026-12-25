@@ -29,9 +29,9 @@ Get Margin from the [latest release](../../releases/latest):
 
 | Computer | Download |
 |---|---|
-| Windows 10/11 (64-bit) | `Margin-Setup-v0.5.9.exe` |
-| Apple Silicon Mac | `Margin-macOS-arm64-v0.5.9.dmg` |
-| Intel Mac | `Margin-macOS-x86_64-v0.5.9.dmg` |
+| Windows 10/11 (64-bit) | `Margin-Setup-v0.5.10.exe` |
+| Apple Silicon Mac | `Margin-macOS-arm64-v0.5.10.dmg` |
+| Intel Mac | `Margin-macOS-x86_64-v0.5.10.dmg` |
 
 On Windows, the installer runs per user and needs no admin rights. Windows may show *"Windows protected your PC"*
 because the installer isn't code-signed yet; click **More info → Run anyway**.
@@ -66,9 +66,15 @@ For local AI on Windows, an NVIDIA GPU with 8 GB+ VRAM is best. Smaller GPUs and
 Everything is stored locally in `%APPDATA%\Margin` on Windows or `~/Library/Application Support/Margin` on macOS
 (SQLite), with a backup copy every day.
 Uninstalling Margin leaves that folder alone.
-The AI, search, voice and timeline run on your PC; what you write and record isn't sent to any AI service.
 
-**Phone reminders are on by default.** The text of each reminder, and the first line of the weekly report, goes through
+Starting with v0.5.10, new installations offer two optional setup screens for workspace preferences
+and privacy. **Skip setup** discards the draft and opens Margin with activity tracking, phone pushes
+and AI off. **Save and start** applies your choices. Existing users bypass setup, keep their saved
+choices and see a privacy review. Open **Settings → Privacy** to review these features at any time.
+Voice recording starts when you request it. Local models process content on your computer.
+Custom servers and cloud models may receive content.
+
+When phone pushes are enabled, reminder titles and weekly report excerpts go through
 [ntfy.sh](https://ntfy.sh) under a long random topic name that works like a password.
 In Settings → iPhone reminders you can turn it off, or send only the word "Reminder" instead of the text.
 
@@ -85,7 +91,7 @@ Everything else that uses the internet stays off until you set it up:
 
 ## Local AI setup
 
-On first run the pad offers **Set up local AI**. That installs Ollama, picks a model that fits your GPU
+Enable **Settings → Local AI** and choose **Set up local AI**. That installs Ollama, picks a model that fits your GPU
 (Gemma 4 12B on 10 GB+), and downloads a small search model. You can also do it yourself:
 
 ```powershell

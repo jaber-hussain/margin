@@ -85,8 +85,9 @@ def test_repeat_rolls_forward():
 def test_phone_disabled_cancels_future_pushes():
     store, phone, clock, eng, alerts = make()
     store.add_task("x", remind_at=int(clock.t) + 3600)
+    store.add_task("y", remind_at=int(clock.t) + 7200)
     eng.sync_phone(force=True)
-    assert len(phone.published) == 1
+    assert len(phone.published) == 2
     eng.phone_factory = lambda: None
     eng.phone_factory.raw = lambda: phone
     eng.sync_phone(force=True)
