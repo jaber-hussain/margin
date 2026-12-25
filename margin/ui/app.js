@@ -75,14 +75,33 @@
 
   // ---------------------------------------------------------------- state
   let themeSynced = false;
+  const padOpen = () => ["peek", "docked"].includes(document.body.dataset.mode);
+  let revision = 0, polling = false;
+  async function poll() {
+    if (polling || document.body.dataset.mode === "hidden") return;
+    polling = true;
+    try {
+      if (!S || padOpen()) return await refresh();
+      const started = revision;
+      const summary = await api("GET", "/api/compact");
+      // Never let an old summary replace a later edit, alert or reopen.
+      if (started === revision && !padOpen()) renderCompact(summary);
+    } catch (err) {
+      $("f-text").textContent = "Can't reach Margin core: " + err.message;
+    } finally {
+      polling = false;
+    }
+  }
   async function refresh(force) {
+    ++revision;
     try {
       S = await api("GET", "/api/state");
+      ++revision;
       if (!themeSynced) { themeSynced = true; applyTheme(S.settings.theme || themePref, false); }
       else if (themePref === "system" && document.documentElement.dataset.theme !== (darkMQ.matches ? "dark" : "light")) applyTheme("system", false);
       render(force);
       const mod = window.M && M.tabs[tab];
-      if (mod && mod.refresh) mod.refresh();
+      if (padOpen() && mod && mod.refresh) mod.refresh();
     } catch (e) {
       $("f-text").textContent = "Can't reach Margin core: " + e.message;
     }
@@ -90,12 +109,18 @@
 
   function render(force) {
     if (!S) return;
-    // The window's mode comes from the Tauri shell (margin.onMode). In a plain browser (dev) show the open pad.
-    if (!TAURI) document.body.dataset.mode = "peek";
     if (S.settings.onboarding_pending && !welcomeShown) showWelcome();
     renderClock();
-    renderStrip();
-    renderIsland();
+    document.documentElement.dataset.placement = S.settings.placement || "top";
+    const tasks = openTasks();
+    const end = dayStart(new Date()).getTime() / 1000 + 86400;
+    renderCompact({
+      alert_count: S.alerts.length, alert_title: S.alerts[0]?.title,
+      next: tasks.filter(t => t.remind_state === "pending" && t.remind_at).sort((a, b) => a.remind_at - b.remind_at)[0],
+      today: tasks.filter(t => t.due_at && t.due_at < end).length, active_today: S.activity.active_today,
+    });
+    if (!$("st-glass-level").matches(":active")) applyGlass(S.settings.glass !== false, S.settings.glass_intensity ?? 55);
+    if (!padOpen()) return;
     renderAlerts();
     $("privacy-review").classList.toggle("hidden", !S.settings.privacy_review_pending);
     if (S.settings.privacy_review_pending) {
@@ -111,7 +136,6 @@
     const editing = ae && ae.closest && ae.closest(".scroll") && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable);
     if (!editing || force === true) renderViews();
     renderFooter();
-    if (S.settings && !$("st-glass-level").matches(":active")) applyGlass(S.settings.glass !== false, S.settings.glass_intensity ?? 55);
     if (!$("settings").classList.contains("hidden")) renderSettings();
   }
 
@@ -125,31 +149,26 @@
     $("s-clock").innerHTML = `${h}:${pad2(now.getMinutes())}<small>${now.toLocaleDateString(undefined, { weekday: "short" })} ${now.getDate()}</small>`;
   }
 
-  function renderIsland() {
-    document.documentElement.dataset.placement = (S.settings && S.settings.placement) || "top";
-    const n = S.alerts.length;
+  function renderCompact(summary) {
+    const { alert_count: n, next } = summary;
+    if (document.documentElement.dataset.placement !== "top") {
+      $("s-alerts").textContent = n;
+      $("s-alerts").classList.toggle("hidden", n === 0);
+      $("s-today").querySelector(".n").textContent = summary.today;
+      $("s-active").querySelector(".n").textContent = shortDur(summary.active_today);
+      $("s-next").textContent = next ? `${whenLabel(next.remind_at)} · ${next.title}` : "";
+      setHTML($("b-collapse"), ic("collapse"));
+      return;
+    }
     $("i-alerts").textContent = n;
     $("i-alerts").classList.toggle("hidden", n === 0);
     const now = new Date();
-    const next = openTasks().filter((t) => t.remind_state === "pending" && t.remind_at && t.remind_at - now / 1000 < 86400)
-      .sort((a, b) => a.remind_at - b.remind_at)[0];
     $("island").classList.toggle("ringing", n > 0);
-    $("i-text").innerHTML = n ? `<b>${n} ringing</b> · ${esc(S.alerts[0].title)}`
-      : next ? `<b>${esc(clock(new Date(next.remind_at * 1000)))}</b> · ${esc(next.title)}`
+    const html = n ? `<b>${n} ringing</b> · ${esc(summary.alert_title)}`
+      : next && next.remind_at - now / 1000 < 86400 ? `<b>${esc(clock(new Date(next.remind_at * 1000)))}</b> · ${esc(next.title)}`
       : `${esc(clock(now))} · ${esc(now.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }))}`;
-    $("b-collapse").innerHTML = ic(document.documentElement.dataset.placement === "top" ? "up" : "collapse");
-  }
-
-  function renderStrip() {
-    const n = S.alerts.length;
-    $("s-alerts").textContent = n;
-    $("s-alerts").classList.toggle("hidden", n === 0);
-    const end = dayStart(new Date()).getTime() / 1000 + 86400;
-    const today = openTasks().filter((t) => t.due_at && t.due_at < end).length;
-    $("s-today").querySelector(".n").textContent = today;
-    const next = openTasks().filter((t) => t.remind_state === "pending" && t.remind_at).sort((a, b) => a.remind_at - b.remind_at)[0];
-    $("s-active").querySelector(".n").textContent = shortDur(S.activity.active_today);
-    $("s-next").textContent = next ? `${whenLabel(next.remind_at)} · ${next.title}` : "";
+    setHTML($("i-text"), html);
+    setHTML($("b-collapse"), ic("up"));
   }
 
   // --------------------------------------------------------------- alerts
@@ -320,15 +339,14 @@
   });
 
   // ---------------------------------------------------------------- views
-  function renderViews() {
-    const open = openTasks();
+  function renderViews(tabChanged = false) {
     const nudge = (S.followups || []).length + (S.lead_suggestions || 0);
     const badge = document.querySelector('[data-tab="clients"] .badge');
     badge.textContent = nudge || ""; badge.classList.toggle("hidden", !nudge);
     badge.closest("button").setAttribute("aria-label", nudge ? `Clients, ${nudge} waiting on you` : "Clients");
-    renderToday(open);
-    renderTasks(open);
-    renderNotes();
+    if (tab === "today") renderToday(openTasks());
+    else if (tab === "tasks") renderTasks(openTasks());
+    else if (tab === "notes") renderNotes(tabChanged);
   }
 
 
@@ -507,7 +525,7 @@
     if (act === "nudge") return M.draftFollowup ? M.draftFollowup(Number(b.dataset.id)) : (switchTab("clients"), M.openClient(Number(b.dataset.id)));
     if (act === "coming") { todayUI.comingAll = !todayUI.comingAll; return renderToday(openTasks()); }
     if (act === "done-row") { todayUI.doneOpen = !todayUI.doneOpen; return renderToday(openTasks()); }
-    if (act === "plan") { if (M.planner) M.planner.state.view = "plan"; switchTab("tasks"); renderTasks(openTasks()); }
+    if (act === "plan") { if (M.planner) M.planner.state.view = "plan"; switchTab("tasks"); }
   });
 
   // Shared task actions: done with undo, tomorrow, estimate.
@@ -602,13 +620,13 @@
       </div>`;
   }
 
-  function renderNotes() {
+  function renderNotes(remeasure = false) {
     const q = $("note-search").value.trim().toLowerCase();
     const list = q ? S.notes.filter((n) => n.body.toLowerCase().includes(q)) : S.notes;
     const part = (title, l) => (l.length ? C.sectionHeader(title, { count: l.length }) + l.map(noteHTML).join("") : "");
     const changed = setHTML($("notes"), q ? part("Found", list) || `<p class="c-empty-line">No note says “${esc(q)}”. Type / in the box above to search by meaning.</p>`
       : part("Pinned", list.filter((n) => n.pinned)) + part("Notes", list.filter((n) => !n.pinned)) || C.empty("No notes yet.", "Anything you type above without a time becomes a note."));
-    if (changed) autosize($("notes"));
+    if (changed || remeasure === true) autosize($("notes"));
   }
 
   function autosize(root) {
@@ -934,7 +952,7 @@
     $("b-more").classList.toggle("on", name === "money" || name === "tools");
     if (window.M && M.planner) M.planner.syncWide();  // Board draws the pad wide; leaving Tasks puts it back
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "v-" + name));
-    autosize($("v-" + name));
+    if (S && padOpen()) renderViews(true);
     const mod = window.M && M.tabs[name];
     if (mod) mod.show();
   }
@@ -959,11 +977,23 @@
   // ------------------------------------------------------------ pad modes
   // The window itself belongs to the Tauri shell; in a plain browser (dev) these are no-ops.
   const TAURI = window.__TAURI__ && window.__TAURI__.core;
+  function applyMode(mode) {
+    const wasOpen = padOpen();
+    document.body.dataset.mode = mode;
+    $("b-pin").setAttribute("aria-pressed", String(mode === "docked"));
+    if (!padOpen()) {
+      clearInterval(meetTimer);
+      clearInterval(focusTimer);
+      clearInterval(voicePoll);
+      voicePoll = null;
+    } else if (!wasOpen && S) {
+      refresh();
+    }
+  }
   async function setMode(mode) {
     try {
       if (TAURI) await TAURI.invoke("set_mode", { mode });  // in a plain browser only the layout changes
-      document.body.dataset.mode = mode;
-      $("b-pin").setAttribute("aria-pressed", String(mode === "docked"));
+      applyMode(mode);
     } catch (e) { /* browser preview */ }
   }
   async function focusPad(capture) {
@@ -1450,7 +1480,7 @@
 
   // ------------------------------------------------------------ exports
   window.M = Object.assign(window.M || { tabs: {} }, {
-    api, esc, dur, clock, whenLabel, ago, setHTML, toastMsg, showUndo, refresh, switchTab, aiOn, startFocus,
+    api, esc, dur, clock, whenLabel, ago, setHTML, toastMsg, showUndo, refresh, switchTab, aiOn, startFocus, padOpen,
     state: () => S, pad2, isoDay, waitingRow, openSettings,
   });
   window.margin = {
@@ -1458,8 +1488,7 @@
     focusCapture,
     voiceKey(on) { if (!welcomeOpen()) voiceToggle(!!on, true); },
     onMode(mode) {
-      document.body.dataset.mode = mode;
-      $("b-pin").setAttribute("aria-pressed", String(mode === "docked"));
+      applyMode(mode);
       if (mode === "peek" || mode === "docked") api("POST", "/api/ai/warm").catch(() => {});  // load the model while you type
     },
   };
@@ -1470,7 +1499,10 @@
     es.onmessage = (m) => {
       let ev; try { ev = JSON.parse(m.data); } catch { return; }
       if (ev.type === "refresh") refresh(true);
-      else if (ev.type === "open") focusPad(false).then(() => refresh(true));
+      else if (ev.type === "open") {
+        if (padOpen()) refresh(true);
+        focusPad(false);
+      }
       else if (ev.type === "capture") focusPad(true);
       else if (ev.type === "mode") {
         if (ev.mode === "peek" && document.body.dataset.mode === "docked") return;
@@ -1481,13 +1513,16 @@
   }
   listen();
   // Pick up the window's current mode after (re)loading the page.
-  if (TAURI) TAURI.invoke("get_mode").then((m) => { document.body.dataset.mode = m; }).catch(() => {});
+  if (TAURI) TAURI.invoke("get_mode").then(applyMode).catch(() => {});
+  else applyMode("peek");
 
   refresh(true);
   // Re-measure note heights once fonts are in and whenever the pad changes width.
   const remeasure = () => document.querySelectorAll(".view:not(.hidden)").forEach(autosize);
   if (document.fonts) document.fonts.ready.then(remeasure);
   window.addEventListener("resize", remeasure);
-  setInterval(() => refresh(), 5000);
-  setInterval(renderClock, 15000);
+  setInterval(poll, 5000);
+  setInterval(() => {
+    if (padOpen() || document.documentElement.dataset.placement !== "top") renderClock();
+  }, 15000);
 })();

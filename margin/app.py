@@ -196,6 +196,28 @@ class Margin(ModulesMixin):
         self.pad.push_js("window.margin && margin.refresh(true)")
 
     # -------------------------------------------------------------- api: read
+    def compact_state(self) -> dict:
+        """Only the live values displayed on the island or side strip."""
+        alerts = self.store.open_alerts()
+        result = {
+            "alert_count": len(alerts),
+            "alert_title": alerts[0]["title"] if alerts else "",
+            "next": self.store.one(
+                """SELECT title, remind_at FROM tasks
+                   WHERE deleted_at IS NULL AND done_at IS NULL
+                     AND remind_state='pending' AND remind_at IS NOT NULL AND remind_at<>0
+                   ORDER BY remind_at, COALESCE(due_at, 9e18), priority DESC, created_at DESC LIMIT 1"""
+            ),
+        }
+        if self.cfg.placement != "top":
+            _, end = activity.day_bounds(datetime.now().date())
+            result["today"] = self.store.one(
+                """SELECT COUNT(*) AS n FROM tasks WHERE done_at IS NULL AND deleted_at IS NULL
+                   AND due_at<>0 AND due_at<?""", (end,)
+            )["n"]
+            result["active_today"] = self._activity_status()["active_today"]
+        return result
+
     def state(self) -> dict:
         return {
             "version": __version__,

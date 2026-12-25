@@ -65,7 +65,10 @@
     if (T.sub === "gpu") {
       setHTML(v, C.subTabs(SUBS, T.sub, "data-tsub") + `<div id="gpu-box">${gpuHTML()}</div>`);
       loadGpu();
-      T.timer = setInterval(() => { if ($("gpu-box") && !v.classList.contains("hidden")) loadGpu(); else clearInterval(T.timer); }, 3000);
+      T.timer = setInterval(() => {
+        if (!$("gpu-box") || v.classList.contains("hidden")) clearInterval(T.timer);
+        else if (M.padOpen()) loadGpu();
+      }, 3000);
       return;
     }
     const had = document.activeElement && document.activeElement.dataset.t === "filter" ? document.activeElement.selectionStart : null;
