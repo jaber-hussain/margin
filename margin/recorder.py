@@ -13,8 +13,10 @@ import threading
 import time
 import wave
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 log = logging.getLogger("margin.recorder")
 RATE = 16000
@@ -69,6 +71,8 @@ class _Stream:
             data = b"".join(d for _, d in self.chunks)
         if not data:
             return 0.0
+        from ._numeric import np
+
         a = np.abs(np.frombuffer(data, dtype=np.int16).astype(np.float32))
         return float(np.percentile(a, 99.9)) / 32768
 
@@ -76,6 +80,8 @@ class _Stream:
         """Mono 16 kHz int16. Chunks are joined in order; the callback times wobble by a few milliseconds, so
         they're only used to put silence where the stream really paused (the PC's sound stops while nothing
         plays). Placing every chunk by its time overlaps them and chops words."""
+        from ._numeric import np
+
         with self.lock:
             chunks = list(self.chunks)
         parts, pos = [], 0  # pos: samples written so far
@@ -100,6 +106,8 @@ PAUSE = 0.25  # seconds: shorter differences between clock and samples are jitte
 
 
 def _lowpass_kernel(rate: int, cutoff: float = 7600.0, taps: int = 255) -> np.ndarray:
+    from ._numeric import np
+
     n = np.arange(taps) - (taps - 1) / 2
     h = np.sinc(2 * cutoff / rate * n) * np.blackman(taps)
     return (h / h.sum()).astype(np.float32)
@@ -107,6 +115,8 @@ def _lowpass_kernel(rate: int, cutoff: float = 7600.0, taps: int = 255) -> np.nd
 
 def _fft_filter(x: np.ndarray, h: np.ndarray, block: int = 1 << 18) -> np.ndarray:
     """Overlap-add FFT convolution (fast even for an hour of audio), same length as x."""
+    from ._numeric import np
+
     m = h.size
     nfft = 1 << int(np.ceil(np.log2(block + m - 1)))
     H = np.fft.rfft(h, nfft)
@@ -122,6 +132,8 @@ def _fft_filter(x: np.ndarray, h: np.ndarray, block: int = 1 << 18) -> np.ndarra
 def to_16k(x: np.ndarray, rate: int) -> np.ndarray:
     """Float samples at `rate` -> int16 at 16 kHz: filter out what 16 kHz can't hold (else it folds back into
     the speech band and blurs consonants), resample, and lift a quiet microphone to a normal level."""
+    from ._numeric import np
+
     if x.size == 0:
         return np.zeros(0, dtype=np.int16)
     if rate != RATE:
@@ -207,6 +219,8 @@ class Recorder:
 
 
 def write_wav(path: Path, samples: np.ndarray) -> Path:
+    from ._numeric import np
+
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
@@ -218,6 +232,8 @@ def write_wav(path: Path, samples: np.ndarray) -> Path:
 
 def level(samples: np.ndarray) -> float:
     """Loudness 0..1 (to tell a real recording from silence)."""
+    from ._numeric import np
+
     if not samples.size:
         return 0.0
     return float(np.sqrt(np.mean((samples.astype(np.float32) / 32768) ** 2)))
@@ -226,6 +242,8 @@ def level(samples: np.ndarray) -> float:
 def has_speech(samples: np.ndarray, min_seconds: float = 0.5) -> bool:
     """True if at least `min_seconds` of 30 ms frames are clearly louder than the background. Whisper invents
     words from silence ("Thank you."), so silent audio must never reach it."""
+    from ._numeric import np
+
     frame = RATE * 30 // 1000
     n = samples.size // frame
     if n == 0:

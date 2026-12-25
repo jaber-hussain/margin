@@ -12,8 +12,10 @@ import json
 import logging
 import threading
 from datetime import datetime
+from typing import TYPE_CHECKING
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from .db import Store, now_ts
 
@@ -89,6 +91,8 @@ class Index:
             return False
 
     def _embed(self, texts: list[str], query: bool = False) -> np.ndarray:
+        from ._numeric import np
+
         prefix = "search_query: " if query else "search_document: "
         vecs = self.ai.embed([prefix + t for t in texts], model=EMBED_MODEL)
         m = np.asarray(vecs, dtype=np.float32)
@@ -120,7 +124,12 @@ class Index:
     def _load(self) -> None:
         rows = self.store.q("SELECT kind, ref, label, text, vec FROM embeddings")
         self._meta = [{k: r[k] for k in ("kind", "ref", "label", "text")} for r in rows]
-        self._matrix = np.vstack([np.frombuffer(r["vec"], dtype=np.float32) for r in rows]) if rows else None
+        if rows:
+            from ._numeric import np
+
+            self._matrix = np.vstack([np.frombuffer(r["vec"], dtype=np.float32) for r in rows])
+        else:
+            self._matrix = None
         self.count = len(rows)
 
     def search(self, query: str, k: int = 12, kinds: set[str] | None = None) -> list[dict]:
@@ -132,6 +141,8 @@ class Index:
                 self._load()
         if self._matrix is None:
             return []
+        from ._numeric import np
+
         q = self._embed([query], query=True)[0]
         scores = self._matrix @ q
         words = {w for w in query.lower().split() if len(w) > 2}
