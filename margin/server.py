@@ -41,7 +41,7 @@ def build_routes(app: "Margin") -> list[Route]:
     def add(method: str, pattern: str, fn: Callable[..., Any]) -> None:
         r.append((method, re.compile("^" + pattern + "$"), fn))
 
-    add("GET", "/api/state", lambda body: app.state())
+    add("GET", "/api/state", lambda body: app.state(body.get("lists")))
     add("GET", "/api/compact", lambda body: app.compact_state())
     add("POST", "/api/capture/preview", lambda body: app.preview(body.get("text", ""), body.get("force")))
     add("POST", "/api/capture", lambda body: app.capture(body.get("text", ""), body.get("force")))

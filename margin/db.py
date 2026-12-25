@@ -354,6 +354,16 @@ class Store:
         self.conn.execute("PRAGMA busy_timeout=5000")
         try:
             self._migrate()
+            # Connection-local counters follow commits and rollbacks without
+            # changing the database schema or the contents of backups.
+            self._session = uuid4().hex
+            self.conn.execute("CREATE TEMP TABLE list_revision AS SELECT 0 AS revision")
+            for table in ("notes", "tasks"):
+                for op in ("INSERT", "UPDATE", "DELETE"):
+                    self.conn.execute(
+                        f"CREATE TEMP TRIGGER watch_{table}_{op} AFTER {op} ON main.{table} "
+                        "BEGIN UPDATE list_revision SET revision=revision+1; END"
+                    )
         except Exception:
             self.conn.close()
             raise
@@ -425,6 +435,17 @@ class Store:
     def close(self) -> None:
         with self.lock:
             self.conn.close()
+
+    def list_version(self, since: int) -> str:
+        with self.lock:
+            # data_version covers other connections. Completed tasks also
+            # leave the rolling 24-hour list without any database write.
+            external = self.conn.execute("PRAGMA main.data_version").fetchone()[0]
+            revision, recent = self.conn.execute(
+                "SELECT revision, (SELECT count(*) FROM tasks "
+                "WHERE deleted_at IS NULL AND done_at >= ?) FROM list_revision", (since,)
+            ).fetchone()
+            return f"{self._session}-{external}-{revision}-{recent}"
 
     # ------------------------------------------------------------------- notes
     def list_notes(self) -> list[dict]:
@@ -597,6 +618,19 @@ class Store:
 
     def activity_between(self, start: int, end: int) -> list[dict]:
         return self.q("SELECT * FROM activity WHERE end_ts>? AND start_ts<? ORDER BY start_ts, id", (start, end))
+
+    def active_seconds(self, start: int, end: int, now: int, cur: dict | None) -> int:
+        # Keep the same overlap boundaries as activity_between, including
+        # the tracker's live end time for the currently open segment.
+        row = self.one(
+            """SELECT COALESCE(SUM(MAX(0,
+                   MIN(CASE WHEN id=? THEN ? ELSE end_ts END, ?) - MAX(start_ts, ?)
+               )), 0) AS seconds
+               FROM activity WHERE kind='active' AND end_ts>? AND start_ts<?""",
+            (cur["id"] if cur else None, int(cur["last"]) if cur else None,
+             min(end, now), start, start, end),
+        )
+        return row["seconds"]
 
     def forget_activity_since(self, cutoff: int) -> int:
         n = self.x("DELETE FROM activity WHERE start_ts>=?", (cutoff,))

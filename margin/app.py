@@ -218,12 +218,20 @@ class Margin(ModulesMixin):
             result["active_today"] = self._activity_status()["active_today"]
         return result
 
-    def state(self) -> dict:
+    def state(self, known_lists: str | None = None) -> dict:
+        now = now_ts()
+        since = now - 86400
+        with self.store.lock:
+            version = self.store.list_version(since)
+            lists = {} if known_lists == version else {
+                "notes": self.store.list_notes(),
+                "tasks": [self._task_view(t) for t in self.store.list_tasks(since)],
+            }
         return {
             "version": __version__,
-            "now": now_ts(),
-            "notes": self.store.list_notes(),
-            "tasks": [self._task_view(t) for t in self.store.list_tasks()],
+            "now": now,
+            "list_version": version,
+            **lists,
             "alerts": self.store.open_alerts(),
             "mode": self.pad.mode,
             "hotkey": self.shell_hotkey or _hotkey_label(self.cfg.hotkey),
@@ -300,12 +308,7 @@ class Margin(ModulesMixin):
         start, end = activity.day_bounds(datetime.now().date())
         now = now_ts()
         cur = self.tracker.cur if self.tracker else None
-        active = 0
-        for r in self.store.activity_between(start, end):
-            if r["kind"] != "active":
-                continue
-            r_end = int(cur["last"]) if cur and cur["id"] == r["id"] else r["end_ts"]
-            active += max(0, min(r_end, end, now) - max(r["start_ts"], start))
+        active = self.store.active_seconds(start, end, now, cur)
         paused = int(self.store.get_kv("activity_paused_until", "0") or 0)
         return {
             "enabled": self.cfg.tracking_enabled,

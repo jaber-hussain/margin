@@ -81,7 +81,7 @@
     if (polling || document.body.dataset.mode === "hidden") return;
     polling = true;
     try {
-      if (!S || padOpen()) return await refresh();
+      if (!S || padOpen()) return await refresh(false, true);
       const started = revision;
       const summary = await api("GET", "/api/compact");
       // Never let an old summary replace a later edit, alert or reopen.
@@ -92,10 +92,18 @@
       polling = false;
     }
   }
-  async function refresh(force) {
-    ++revision;
+  async function refresh(force, periodic = false) {
+    const started = ++revision;
     try {
-      S = await api("GET", "/api/state");
+      const known = periodic && S?.list_version;
+      const next = await api("GET", known ? "/api/state?lists=" + encodeURIComponent(known) : "/api/state");
+      // An edit or reopen may have started a newer refresh during this poll.
+      if (periodic && started !== revision) return;
+      if (known && next.list_version === known) {
+        next.notes = S.notes;
+        next.tasks = S.tasks;
+      }
+      S = next;
       ++revision;
       if (!themeSynced) { themeSynced = true; applyTheme(S.settings.theme || themePref, false); }
       else if (themePref === "system" && document.documentElement.dataset.theme !== (darkMQ.matches ? "dark" : "light")) applyTheme("system", false);
@@ -630,7 +638,10 @@
   }
 
   function autosize(root) {
-    root.querySelectorAll(".nt textarea").forEach((ta) => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; });
+    const fields = Array.from(root.querySelectorAll(".nt textarea"));
+    fields.forEach((ta) => { ta.style.height = "auto"; });
+    const heights = fields.map((ta) => ta.scrollHeight);
+    fields.forEach((ta, i) => { ta.style.height = heights[i] + "px"; });
   }
 
   function noteMenu(anchor, n) {
