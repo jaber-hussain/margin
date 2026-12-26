@@ -619,26 +619,92 @@
 
   // A note's colour is its label. Yellow is the database default, so it means "no label".
   const LABELS = [["yellow", "No label"], ["green", "Green"], ["blue", "Blue"], ["pink", "Pink"], ["purple", "Purple"], ["gray", "Grey"]];
-  function noteHTML(n) {
-    const label = n.color !== "yellow" && LABELS.find(([k]) => k === n.color);
-    return `<div class="nt ${label ? esc(n.color) : ""}" data-note="${n.id}">
-        <textarea data-act="note-body" rows="1" aria-label="Note" placeholder="Write something…">${esc(n.body)}</textarea>
-        <div class="nt-f"><span>${label ? `${label[1]} · ` : ""}${ago(n.updated_at)}</span>
-          <button type="button" class="c-icon-btn" data-act="note-menu" aria-label="More for this note" title="Pin, label, copy, delete" aria-haspopup="menu" aria-expanded="false">${ic("more")}</button></div>
-      </div>`;
+  const noteLabel = n => n.color !== "yellow" && LABELS.find(([k]) => k === n.color);
+  function noteMeta(n) {
+    const label = noteLabel(n);
+    return (label ? label[1] + " · " : "") + ago(n.updated_at);
+  }
+  function noteEditor(n) {
+    return `<textarea data-act="note-body" rows="1" aria-label="Note" placeholder="Write something…">${esc(n.body)}</textarea>
+      <div class="nt-f"><span>${noteMeta(n)}</span>
+        <button type="button" class="c-icon-btn" data-act="note-menu" aria-label="More for this note" title="Pin, label, copy, delete" aria-haspopup="menu" aria-expanded="false">${ic("more")}</button></div>`;
   }
 
+  // Keep real text and stable link targets for variable-height notes. Only
+  // nearby rows need the textarea, menu and icon, which are expensive at scale.
+  const notesRoot = $("notes");
+  let noteObserver, notesById;
+  function mountNote(row) {
+    if (!row.hasAttribute("tabindex")) return;
+    row.removeAttribute("tabindex");
+    row.innerHTML = noteEditor(notesById.get(row.dataset.note));
+    return row.querySelector("textarea");
+  }
+  function updateNoteWindow(entries) {
+    const fields = [];
+    let pendingFocus;
+    for (const { target: row, isIntersecting } of entries) {
+      if (!notesRoot.contains(row)) continue;
+      if (isIntersecting) {
+        const focused = document.activeElement === row;
+        const field = mountNote(row);
+        if (field) fields.push(field);
+        if (focused) pendingFocus = field;
+      } else if (!row.hasAttribute("tabindex")) {
+        const field = row.querySelector("textarea");
+        // Never discard a draft, an active selection or an open menu's anchor.
+        if (row.contains(document.activeElement) || row.querySelector('[aria-expanded="true"]') ||
+            field.value !== field.defaultValue) continue;
+        row.tabIndex = 0;
+        row.textContent = field.value;
+      }
+    }
+    sizeFields(fields);
+    // An inactive WebView may update activeElement without sending focusin.
+    pendingFocus?.focus();
+  }
+
+  // Keyboard navigation and a jump to a distant note can outrun the observer.
+  notesRoot.addEventListener("focusin", e => {
+    if (!e.target.matches(".nt[tabindex]")) return;
+    const field = mountNote(e.target);
+    sizeFields([field]);
+    field.focus();
+  });
+
   function renderNotes(remeasure = false) {
+    if (notesRoot.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
     const q = $("note-search").value.trim().toLowerCase();
     const list = q ? S.notes.filter((n) => n.body.toLowerCase().includes(q)) : S.notes;
+    const lazy = list.length > 40 && "IntersectionObserver" in window;
+    const noteHTML = n => {
+      const color = noteLabel(n) ? esc(n.color) : "";
+      const preview = lazy ? ` tabindex="0" data-updated="${n.updated_at}"` : "";
+      return `<div class="nt ${color}" data-note="${n.id}"${preview}>${lazy ? esc(n.body) : noteEditor(n)}</div>`;
+    };
     const part = (title, l) => (l.length ? C.sectionHeader(title, { count: l.length }) + l.map(noteHTML).join("") : "");
     const changed = setHTML($("notes"), q ? part("Found", list) || `<p class="c-empty-line">No note says “${esc(q)}”. Type / in the box above to search by meaning.</p>`
       : part("Pinned", list.filter((n) => n.pinned)) + part("Notes", list.filter((n) => !n.pinned)) || C.empty("No notes yet.", "Anything you type above without a time becomes a note."));
-    if (changed || remeasure === true) autosize($("notes"));
+    if (changed) {
+      noteObserver?.disconnect();
+      notesById = null;
+      if (lazy) {
+        notesById = new Map(list.map(n => [String(n.id), n]));
+        noteObserver ??= new IntersectionObserver(updateNoteWindow, { root: $("scroll"), rootMargin: "480px 0px" });
+        notesRoot.querySelectorAll(".nt").forEach(row => noteObserver.observe(row));
+      }
+    } else if (lazy) {
+      notesRoot.querySelectorAll(".nt-f span").forEach(el => {
+        el.textContent = noteMeta(notesById.get(el.closest(".nt").dataset.note));
+      });
+    }
+    if (changed || remeasure === true) autosize(notesRoot);
   }
 
   function autosize(root) {
-    const fields = Array.from(root.querySelectorAll(".nt textarea"));
+    sizeFields(Array.from(root.querySelectorAll(".nt textarea")));
+  }
+  function sizeFields(fields) {
     fields.forEach((ta) => { ta.style.height = "auto"; });
     const heights = fields.map((ta) => ta.scrollHeight);
     fields.forEach((ta, i) => { ta.style.height = heights[i] + "px"; });
@@ -758,7 +824,12 @@
   $("b-new-note").addEventListener("click", async () => {
     const n = await api("POST", "/api/notes", { body: "" });
     await refresh(true);
-    const ta = document.querySelector(`[data-note="${n.id}"] textarea`); if (ta) ta.focus();
+    const row = notesRoot.querySelector(`[data-note="${n.id}"]`);
+    if (row) {
+      const field = mountNote(row);
+      if (field) sizeFields([field]);
+      row.querySelector("textarea").focus();
+    }
   });
 
   // -------------------------------------------------------------- capture

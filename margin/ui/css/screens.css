@@ -196,6 +196,9 @@
 .nt:is(.green, .blue, .pink, .purple, .gray)::before { content: ""; position: absolute; left: 7px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--label); }
 .nt textarea { display: block; width: 100%; min-height: 24px; padding: 2px var(--t-s1) 2px 0; border: 0; outline: 0; resize: none; overflow: hidden; background: transparent; color: var(--t-text); font: var(--t-fs-body)/20px var(--t-font); }
 .nt textarea::placeholder { color: var(--t-text-3); }
+/* Match the editor's wrapping and reserve its 26px footer before it mounts. */
+.nt[tabindex] { white-space: pre-wrap; overflow-wrap: break-word; font: var(--t-fs-body)/20px var(--t-font); padding-top: 12px; padding-bottom: 36px; padding-right: calc(var(--t-s2) + var(--t-s1)); cursor: text; }
+.nt[tabindex]::after { content: "\200b"; }
 .nt-f { display: flex; align-items: center; justify-content: space-between; height: 24px; margin-top: 2px; font-size: var(--t-fs-meta); color: var(--t-text-3); }
 .nt-f .c-icon-btn { width: 28px; height: 24px; }
 
