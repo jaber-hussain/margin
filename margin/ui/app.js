@@ -1123,7 +1123,9 @@
   // ------------------------------------------------------------ pad modes
   // The window itself belongs to the Tauri shell; in a plain browser (dev) these are no-ops.
   const TAURI = window.__TAURI__ && window.__TAURI__.core;
+  let modeReceived = false;
   function applyMode(mode) {
+    modeReceived = true;
     const wasOpen = padOpen();
     document.body.dataset.mode = mode;
     $("b-pin").setAttribute("aria-pressed", String(mode === "docked"));
@@ -1186,6 +1188,7 @@
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && document.activeElement !== cap) {
+      if (!$("tour").classList.contains("hidden")) return $("tour-skip").click();
       if (welcomeOpen()) return finishWelcome(true);
       if (!$("modal").classList.contains("hidden")) return;  // Esc closes the open sheet, not the pad
       if (!$("settings").classList.contains("hidden")) return stPage ? showPage("") : closeSettings();
@@ -1194,6 +1197,7 @@
   });
 
   function focusCapture() {
+    if (!$("tour").classList.contains("hidden")) return $("tour-action").querySelector("input,button")?.focus();
     if (welcomeOpen()) return $("welcome-title").focus();
     hoverOpened = false;
     setTimeout(() => { cap.focus(); cap.select(); }, 60);
@@ -1202,7 +1206,7 @@
   // Keep the draft in the sheet until Finish. Background refreshes must
   // neither reset choices nor commit consent.
   let welcomeShown = false, savingWelcome = false;
-  const welcomeOpen = () => !$("welcome").classList.contains("hidden");
+  const welcomeOpen = () => !$("welcome").classList.contains("hidden") || !$("tour").classList.contains("hidden");
   function showWelcome() {
     welcomeShown = true;
     $("welcome-key").textContent = S.hotkey;
@@ -1220,7 +1224,8 @@
     $("welcome-back").classList.toggle("hidden", !privacy);
     $("welcome-title").textContent = privacy ? "Your privacy" : "Welcome to Margin";
     $("welcome-step").textContent = privacy ? "2 of 2 · Optional features" : "1 of 2 · Your workspace";
-    $("welcome-next").textContent = privacy ? "Save and start" : "Continue";
+    $("welcome-next").textContent = privacy ? "Save & take tour" : "Continue";
+    $("welcome-only").classList.toggle("hidden", !privacy);
     $("welcome-error").textContent = "";
     $("welcome").querySelector(".sheet-body").scrollTop = 0;
     $("welcome-title").focus();
@@ -1229,9 +1234,10 @@
     $("welcome-phone-options").classList.toggle("hidden", !$("welcome-phone").checked);
   });
   $("welcome-skip").addEventListener("click", () => finishWelcome(true));
+  $("welcome-only").addEventListener("click", () => finishWelcome(false));
   $("welcome-back").addEventListener("click", () => welcomeStep(false));
   $("welcome-next").addEventListener("click", () => {
-    if (!$("welcome-privacy").classList.contains("hidden")) return finishWelcome(false);
+    if (!$("welcome-privacy").classList.contains("hidden")) return finishWelcome(false, true);
     const start = $("welcome-start").value, end = $("welcome-end").value;
     if (!start || !end || start >= end) {
       $("welcome-error").textContent = "Choose an end time after the start time.";
@@ -1239,7 +1245,7 @@
     }
     welcomeStep(true);
   });
-  async function finishWelcome(skip) {
+  async function finishWelcome(skip, tour = false) {
     if (savingWelcome) return;
     savingWelcome = true;
     const placement = S.settings.placement;
@@ -1262,13 +1268,14 @@
     }
     $("welcome").classList.add("hidden");
     $("pad").inert = false;
+    if (tour) M.startTour();
     applyTheme(S.settings.theme, false);
     if (TAURI && placement !== S.settings.placement) {
       try { await TAURI.invoke("set_placement", { placement: S.settings.placement }); }
       catch { toastMsg("Restart Margin to apply your screen edge."); }
     }
     await refresh(true);
-    await focusPad(true);
+    if (!tour) await focusPad(true);
   }
 
   // ---------------------------------------------------------------- glass
@@ -1347,6 +1354,7 @@
     return [
       ["Margin", [["look", "Appearance", "palette", `${theme} · ${{ top: "top", right: "right edge", left: "left edge" }[st.placement || "top"]}${st.glass === false ? "" : " · glass"}`],
         ["privacy", "Privacy", "eye", privacySummary(st)],
+        ["tour", "Practice tour", "play", "Try notes, tasks and reminders"],
         ["keys", "Shortcuts", "keyboard", `${S.hotkey.split("+").map((k) => k[0].toUpperCase() + k.slice(1)).join("+")} to capture`]]],
       ["On this PC", [["ai", "Local AI", "sparkles", !st.ai_enabled ? "Off" : ai.available ? `On · ${ai.model}` : ["Not ready", "warn"]],
         ["voice", "Voice", "mic", v.ready ? "Ready" : v.state === "error" ? ["Setup stopped", "warn"] : "Not set up"],
@@ -1378,7 +1386,11 @@
     const back = !id && from && $("st-index").querySelector(`[data-st="${from}"]`);
     (back || $("st-title")).focus();
   }
-  $("st-index").addEventListener("click", (e) => { const b = e.target.closest("[data-st]"); if (b) showPage(b.dataset.st); });
+  $("st-index").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-st]");
+    if (b?.dataset.st === "tour") return M.startTour();
+    if (b) showPage(b.dataset.st);
+  });
   $("b-settings-back").addEventListener("click", () => showPage(""));
 
   function renderSettings() {
@@ -1658,8 +1670,9 @@
     };
   }
   listen();
-  // Pick up the window's current mode after (re)loading the page.
-  if (TAURI) TAURI.invoke("get_mode").then(applyMode).catch(() => {});
+  // A first-run focus request can open the pad while get_mode is in flight.
+  // Never let an older "strip" reply hide a sheet the shell already opened.
+  if (TAURI) TAURI.invoke("get_mode").then(mode => { if (!modeReceived) applyMode(mode); }).catch(() => {});
   else applyMode("peek");
 
   refresh(true);

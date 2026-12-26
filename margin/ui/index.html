@@ -154,13 +154,28 @@
         <label class="c-switch"><input type="checkbox" id="welcome-hide" checked><span>Hide notification text</span>
           <span class="c-hint">Keep this on to send “Reminder” instead of reminder titles and weekly report excerpts. Connect your phone in Settings → iPhone reminders.</span></label>
       </div>
-      <p class="c-hint">After setup, try typing “todo: Plan my week” in the capture box.</p>
+      <p class="c-hint">Try notes, tasks and reminders in a short practice tour. Nothing you practice will be saved.</p>
     </section>
     <p class="late" id="welcome-error" role="alert"></p>
     <div class="c-acts">
       <button type="button" class="c-btn c-btn-secondary c-h38 hidden" id="welcome-back">Back</button>
       <button type="button" class="c-btn c-btn-primary c-h38" id="welcome-next">Continue</button>
+      <button type="button" class="c-btn c-btn-ghost c-h38 hidden" id="welcome-only">Save without tour</button>
     </div>
+  </div>
+</div>
+
+<div class="sheet hidden" id="tour" role="dialog" aria-modal="true" aria-labelledby="tour-heading">
+  <div class="sheet-head">
+    <h2 id="tour-heading">Practice tour</h2>
+    <button type="button" class="c-btn c-btn-ghost c-h32" id="tour-skip">Skip tour</button>
+  </div>
+  <div class="sheet-body">
+    <div id="tour-progress" aria-hidden="true"></div>
+    <div id="tour-step" aria-live="polite" aria-atomic="true"></div>
+    <div id="tour-action" class="c-card"></div>
+    <p id="tour-error" class="late" role="alert"></p>
+    <p class="c-hint" id="tour-hint"></p>
   </div>
 </div>
 
@@ -397,6 +412,7 @@
 <script src="/icons.js"></script>
 <script src="/components.js"></script>
 <script src="/app.js"></script>
+<script src="/tour.js"></script>
 <script src="/modules.js"></script>
 <script src="/tools.js"></script>
 <script src="/clients.js"></script>

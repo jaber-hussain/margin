@@ -6,7 +6,7 @@ import pytest
 
 from margin import backup, config, db
 from margin.app import Margin
-from margin.server import ApiError
+from margin.server import ApiError, build_routes
 
 
 @pytest.fixture
@@ -75,6 +75,26 @@ def test_existing_data_without_config_bypasses_setup(settings, existing):
     if existing != "backups":
         with closing(db.Store(path)) as store:
             assert store.list_notes()[0]["body"] == "keep this"
+
+
+def test_practice_examples_are_read_only_on_replay(settings):
+    cfg = config.load_config()
+    with closing(db.Store(settings.parent / "margin.db")) as store:
+        app = Margin(cfg, store, headless=True)
+        app.finish_onboarding({"skip": True})
+        store.add_note("keep this note")
+        store.add_task("keep this task")
+        before = settings.read_bytes()
+        writes = store.conn.total_changes
+        preview = next(fn for method, path, fn in build_routes(app)
+                       if method == "POST" and path.fullmatch("/api/capture/preview"))
+        assert preview({"text": "My favorite coffee shop"})["kind"] == "note"
+        assert preview({"text": "todo: Buy coffee"})["kind"] == "task"
+        reminder = preview({"text": "Call Mom tomorrow at 5pm"})
+        assert reminder["kind"] == "reminder" and reminder["when"] is not None
+        assert store.conn.total_changes == writes
+        assert settings.read_bytes() == before
+    assert not config.load_config().onboarding_pending
 
 
 def test_skip_discards_draft_and_survives_restart(settings):

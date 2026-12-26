@@ -245,6 +245,21 @@ textarea.code, .field textarea.code, .sheet .form textarea.code { font: var(--t-
 #welcome-phone-options { padding-left: 26px; }
 #welcome-error:empty { display: none; }
 #welcome-skip { flex-shrink: 0; }
+#welcome-only { width: 100%; }
+#tour { z-index: 12; }
+#tour-progress { display: flex; gap: 5px; margin: var(--t-s2) 0 var(--t-s4); }
+#tour-progress span { flex: 1; height: 4px; border-radius: 3px; background: var(--t-divider); }
+#tour-progress .filled { background: var(--t-primary); }
+#tour-step .c-meta { color: var(--t-primary); }
+#tour-title { margin: var(--t-s1) 0 var(--t-s2); font-size: var(--t-fs-title); }
+#tour-action { margin: var(--t-s4) 0 var(--t-s3); padding: var(--t-s4); border: 1px solid var(--t-primary); }
+#tour-action > .c-btn { width: 100%; }
+#tour-action img { width: 20px; height: 20px; }
+#tour-action .c-acts > button { flex: 1; }
+#tour-action .c-check { border-color: var(--t-primary); }
+#tour-action .title { cursor: default; }
+#tour-error:empty { display: none; }
+#tour-error { overflow-wrap: anywhere; }
 .st-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--t-s3); }
 .sheet .st-two + .c-hint { margin-top: calc(var(--t-s2) * -1); }
 .st-steps { margin: var(--t-s2) 0; padding-left: 20px; font-size: var(--t-fs-section); line-height: 22px; color: var(--t-text-2); }
