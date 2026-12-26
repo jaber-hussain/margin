@@ -188,6 +188,14 @@
 .when-edit .c-icon-btn { width: 32px; height: 32px; }
 .when-pv { min-height: 18px; margin-top: 2px; font-size: var(--t-fs-meta); line-height: 18px; color: var(--t-primary); }
 
+/* Reserve the same space as the check, title, menu and optional time line. */
+.tk-list .task[data-deferred][tabindex] {
+  display: block; padding-left: calc(22px + var(--t-s3)); padding-right: calc(28px + var(--t-s3));
+  padding-bottom: 30px; font-size: var(--t-fs-body); line-height: 20px; overflow-wrap: break-word;
+}
+.tk-list .task[data-deferred][tabindex].is-done { padding-right: 0; }
+.tk-list .task[data-deferred][tabindex].anytime { min-height: 45px; padding-bottom: 10px; }
+
 /* ---------- Notes ---------- */
 .nt { position: relative; margin-bottom: var(--t-s2); padding: 10px var(--t-s2) 8px 14px; border: 1px solid var(--t-border); border-radius: var(--t-r-lg); background: var(--t-surface); transition: border-color var(--t-dur) var(--t-ease); }
 .nt:hover { border-color: var(--t-control-border); }

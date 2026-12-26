@@ -592,25 +592,84 @@
     if (t.phone_seq && t.phone_for && t.phone_for > now) parts.push(`<span title="Scheduled on your phone">${ic("phone")} phone</span>`);
     return parts.join(`<span class="sep">·</span>`);
   }
+  const taskRoot = $("v-tasks");
+  let taskObserver, listById;
+  function listRow(t) {
+    return t.done_at
+      ? { id: t.id, title: t.title, done: true, menu: false, metaHTML: `<span>Done ${esc(whenLabel(t.done_at))}</span>` }
+      : { id: t.id, title: t.title, metaHTML: listMeta(t), chipText: clientOf(t) };
+  }
+  // Keep each task's scroll target and title. Build live times, menus and
+  // controls only near the viewport. Complex rows retain their natural height.
+  function listItem(t) {
+    if (!listById || t.client_id || t.repeat || t.doing || t.estimate_min || t.phone_seq) return C.taskRow(listRow(t));
+    listById.set(String(t.id), t);
+    const style = t.done_at ? "is-done" : t.due_at ? "scheduled" : "anytime";
+    return `<div class="task c-row ${style}" data-id="${t.id}" data-deferred tabindex="0">${esc(t.title)}</div>`;
+  }
+  function showTask(row, focusLast = false) {
+    const focused = document.activeElement === row;
+    row.removeAttribute("tabindex");
+    setHTML(row, C.taskRowContent(listRow(listById.get(row.dataset.id))));
+    if (focused) row.querySelector(focusLast ? "button:last-of-type" : ".c-check").focus();
+  }
+  function taskBusy(row) {
+    return row.contains(document.activeElement) || row.querySelector('.when-edit, [contenteditable="true"], [aria-expanded="true"]');
+  }
+  function updateTaskWindow(entries) {
+    if (!listById) return;
+    for (const { target: row, isIntersecting } of entries) {
+      if (!taskRoot.contains(row)) continue;
+      if (isIntersecting) {
+        if (row.hasAttribute("tabindex")) showTask(row);
+      } else if (!row.hasAttribute("tabindex") && !taskBusy(row)) {
+        row.tabIndex = 0;
+        row.textContent = listById.get(row.dataset.id).title;
+        delete row._html;
+      }
+    }
+  }
+  taskRoot.addEventListener("focusin", e => {
+    if (!listById || !e.target.matches("[data-deferred][tabindex]")) return;
+    const backwards = e.relatedTarget && (e.target.compareDocumentPosition(e.relatedTarget) & Node.DOCUMENT_POSITION_FOLLOWING);
+    showTask(e.target, backwards);
+  });
   function listGroup(title, items) {
     if (!items.length) return "";
-    return C.sectionHeader(title, { count: items.length }) + `<div class="c-list">${items.map((t) => C.taskRow({ id: t.id, title: t.title, metaHTML: listMeta(t), chipText: clientOf(t) })).join("")}</div>`;
+    return C.sectionHeader(title, { count: items.length }) + `<div class="c-list">${items.map(listItem).join("")}</div>`;
   }
   function renderTasks(open) {
     const pl = window.M && M.planner;
-    if (pl && pl.state.view !== "list") return pl.render($("v-tasks"), S);
+    if (pl && pl.state.view !== "list") {
+      taskObserver?.disconnect();
+      listById = null;
+      return pl.render(taskRoot, S);
+    }
     const byDue = (a, b) => a.due_at - b.due_at;
     const scheduled = open.filter((t) => t.due_at && !t.repeat).sort(byDue);
     const anytime = open.filter((t) => !t.due_at);
     const routines = open.filter((t) => t.repeat).sort(byDue);
     const done = S.tasks.filter((t) => t.done_at).sort((a, b) => b.done_at - a.done_at);
+    const count = open.length + (listDoneOpen ? done.length : 0);
+    listById = count > 40 && "IntersectionObserver" in window ? new Map() : null;
     let html = listGroup("Scheduled", scheduled) + listGroup("Anytime", anytime) + listGroup("Routines", routines);
     if (!open.length) html = `<div class="c-empty"><b>No open tasks.</b><span>Type one in the box above, like “call Tom fri 3pm 30m”.</span></div>`;
     if (done.length) {
       html += C.collapsedRow(`${done.length} done recently`, { tone: "ok", icon: "check", expanded: listDoneOpen, attrs: `data-list="done-row"` });
-      if (listDoneOpen) html += `<div class="c-list c-done-list">${done.map((t) => C.taskRow({ id: t.id, title: t.title, done: true, menu: false, metaHTML: `<span>Done ${esc(whenLabel(t.done_at))}</span>` })).join("")}</div>`;
+      if (listDoneOpen) html += `<div class="c-list c-done-list">${done.map(listItem).join("")}</div>`;
     }
-    setHTML($("v-tasks"), (pl ? pl.subTabs() : "") + `<div class="tk-list">${html}</div>`);
+    const changed = setHTML(taskRoot, (pl ? pl.subTabs() : "") + `<div class="tk-list">${html}</div>`);
+    if (changed) {
+      taskObserver?.disconnect();
+      if (listById?.size) {
+        taskObserver ??= new IntersectionObserver(updateTaskWindow, { root: $("scroll"), rootMargin: "480px 0px" });
+        taskRoot.querySelectorAll("[data-deferred]").forEach(row => taskObserver.observe(row));
+      }
+    } else if (listById) {
+      taskRoot.querySelectorAll("[data-deferred]:not([tabindex])").forEach(row => {
+        if (!taskBusy(row)) showTask(row);
+      });
+    }
     if (pl) pl.syncWide();
   }
   $("v-tasks").addEventListener("click", (e) => {
@@ -795,7 +854,12 @@
     input.addEventListener("keydown", async (e) => {
       if (e.key === "Escape") { e.stopPropagation(); box.remove(); pv.remove(); }
       if (e.key === "Enter") {
-        try { await api("PATCH", `/api/tasks/${t.id}`, { when_text: input.value }); refresh(true); }
+        try {
+          await api("PATCH", `/api/tasks/${t.id}`, { when_text: input.value });
+          // A time change can leave the list order and title unchanged.
+          box.remove(); pv.remove();
+          refresh(true);
+        }
         catch (err) { pv.textContent = err.message; }
       }
     });

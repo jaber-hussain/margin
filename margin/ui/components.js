@@ -71,13 +71,14 @@
   function chip(text, cls = "") { return text ? `<span class="c-chip ${cls}">${esc(text)}</span>` : ""; }
 
   /** Task row. metaHTML is trusted markup; the .task / .body / .title classes keep the shared task actions working. */
-  function taskRow({ id, title, metaHTML = "", chipText = "", done = false, menu = true }) {
-    return `<div class="task c-row ${done ? "is-done" : ""}" data-id="${id}">
-      <button type="button" class="c-check" data-act="toggle" aria-label="${done ? "Not done" : "Mark done"}: ${esc(title)}" aria-pressed="${done}">${window.ic("check")}</button>
+  function taskRowContent({ title, metaHTML = "", chipText = "", done = false, menu = true }) {
+    return `<button type="button" class="c-check" data-act="toggle" aria-label="${done ? "Not done" : "Mark done"}: ${esc(title)}" aria-pressed="${done}">${window.ic("check")}</button>
       <div class="body"><div class="title" data-act="title">${esc(title)}</div>${metaHTML ? `<div class="c-meta">${metaHTML}</div>` : ""}</div>
       ${chip(chipText)}
-      ${menu ? `<button type="button" class="c-icon-btn c-row-more" data-act="row-menu" aria-label="More for ${esc(title)}" aria-haspopup="menu" aria-expanded="false">${window.ic("more")}</button>` : ""}
-    </div>`;
+      ${menu ? `<button type="button" class="c-icon-btn c-row-more" data-act="row-menu" aria-label="More for ${esc(title)}" aria-haspopup="menu" aria-expanded="false">${window.ic("more")}</button>` : ""}`;
+  }
+  function taskRow(task) {
+    return `<div class="task c-row ${task.done ? "is-done" : ""}" data-id="${task.id}">${taskRowContent(task)}</div>`;
   }
 
   /** Person row: avatar initial, name · company, meta line, one action on the right (trusted markup). */
@@ -233,5 +234,5 @@
     return `<div class="c-rich">${html}</div>`;
   }
 
-  window.C = { richText, liveCard, empty, columnChart, lineRow, statTile, barRow, timelineBar, subTabs, aiSuggestion, planRow, esc, iconButton, keyHint, menu, closeMenu, button, sectionHeader, chip, taskRow, personRow, heroCard, aiStrip, capacityBar, collapsedRow };
+  window.C = { richText, liveCard, empty, columnChart, lineRow, statTile, barRow, timelineBar, subTabs, aiSuggestion, planRow, esc, iconButton, keyHint, menu, closeMenu, button, sectionHeader, chip, taskRow, taskRowContent, personRow, heroCard, aiStrip, capacityBar, collapsedRow };
 })();
