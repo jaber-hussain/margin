@@ -12,6 +12,9 @@ on:
 permissions:
   contents: read
 
+env:
+  MARGIN_UPDATER_PUBLIC_KEY: ${{ vars.MARGIN_UPDATER_PUBLIC_KEY }}
+
 jobs:
   windows:
     if: "!endsWith(github.ref_name, '-mac') && !contains(github.ref_name, '-mac.')"
@@ -39,19 +42,29 @@ jobs:
         with:
           node-version: "22"
 
+      - run: python scripts/update_release.py configure
+      - run: node --test tests/updates.test.cjs
       - name: Build the installer
         working-directory: shell
-        run: npx --yes @tauri-apps/cli@2 build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: npx --yes @tauri-apps/cli@2.13.1 build --config target/update.json
 
-      - name: Name the installer
-        shell: pwsh
-        run: Copy-Item shell/target/release/bundle/nsis/*-setup.exe "Margin-Setup-${{ github.ref_name }}.exe"
+      - run: python scripts/check_upgrade.py
+      - run: python scripts/update_release.py stage windows
+      - run: cargo test --locked --release --bin margin
+        working-directory: shell
+      - name: Verify signed update and reject modified bytes
+        if: env.MARGIN_UPDATE_FILE != ''
+        working-directory: shell
+        run: cargo test --locked --release --test signature -- --ignored
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
           name: margin-windows
-          path: Margin-Setup-${{ github.ref_name }}.exe
+          path: installers/
           if-no-files-found: error
 
   macos:
@@ -120,9 +133,13 @@ jobs:
         with:
           node-version: "22"
 
+      - run: python scripts/update_release.py configure
       - name: Build the macOS app and DMG
         working-directory: shell
-        run: npx --yes @tauri-apps/cli@2 build --bundles dmg,app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: npx --yes @tauri-apps/cli@2.13.1 build --config target/update.json --bundles dmg,app
 
       - name: Verify app bundle
         run: |
@@ -138,14 +155,19 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :LSUIElement" "$APP/Contents/Info.plist"
           codesign --verify --deep --verbose=1 "$APP" || echo "Note: ad-hoc signature verification warning"
 
-      - name: Name the DMG
-        run: cp shell/target/release/bundle/dmg/*.dmg "Margin-macOS-${{ matrix.arch }}-${{ github.ref_name }}.dmg"
+      - run: python scripts/update_release.py stage ${{ matrix.arch }}
+      - run: cargo test --locked --release --bin margin
+        working-directory: shell
+      - name: Verify signed update and reject modified bytes
+        if: env.MARGIN_UPDATE_FILE != ''
+        working-directory: shell
+        run: cargo test --locked --release --test signature -- --ignored
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v4
         with:
           name: margin-macos-${{ matrix.arch }}
-          path: Margin-macOS-${{ matrix.arch }}-${{ github.ref_name }}.dmg
+          path: installers/
           if-no-files-found: error
 
   publish:
@@ -155,11 +177,15 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: installers
           merge-multiple: true
 
+      - run: python3 scripts/update_release.py manifest
       - name: Verify and publish all three installers together
         working-directory: installers
         env:
@@ -169,6 +195,7 @@ jobs:
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
           files=("Margin-Setup-$tag.exe" "Margin-macOS-arm64-$tag.dmg" "Margin-macOS-x86_64-$tag.dmg")
+          files+=("Margin-macOS-arm64-$tag.app.tar.gz" "Margin-macOS-x86_64-$tag.app.tar.gz" latest.json)
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}"
           notes=()

@@ -3,6 +3,14 @@
   "productName": "Margin",
   "version": "0.5.11",
   "identifier": "dev.margin.pad",
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "requireSignedVersion": true,
+      "endpoints": ["https://github.com/jaber-hussain/margin/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "build": {
     "frontendDist": "./loading"
   },

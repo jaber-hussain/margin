@@ -539,6 +539,7 @@ fn app_info(app: AppHandle) -> serde_json::Value {
     serde_json::json!({
         "version": app.package_info().version.to_string(),
         "installed": s.core_exe.is_some(),
+        "updates": updates::enabled(&app),
         "data": s.data.display().to_string(),
     })
 }
@@ -548,8 +549,8 @@ fn quit_app(app: AppHandle) {
     quit(&app);
 }
 
-#[cfg(windows)]
 mod upgrade;
+mod updates;
 
 // ------------------------------------------------------------------- main
 fn main() {
@@ -604,6 +605,8 @@ fn main() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_pad(app, false)))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Pending::default())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -624,7 +627,7 @@ fn main() {
         .manage(shell)
         .invoke_handler(tauri::generate_handler![
             set_mode, get_mode, focus_pad, open_data, quit_app, set_theme, set_glass, set_wide, set_placement, get_autostart, set_autostart,
-            app_info
+            app_info, updates::check_update, updates::download_update, updates::finish_update
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]

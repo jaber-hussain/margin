@@ -180,11 +180,36 @@ class Server:
         self.port = port
         self.token = token
         self.routes = build_routes(app)
+        self._write_lock = threading.Lock()
+        self._writers = 0
+        self._updating = False
+        self.routes.append(("POST", re.compile(r"^/api/update/quit$"), self._update_quit))
         handler = self._make_handler()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
         self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True, name="http")
+
+    def _update_quit(self, body: dict) -> None:
+        # Atomically close admission to writes before acknowledging shutdown.
+        with self._write_lock:
+            if self._updating or self._writers or self.app.update_busy():
+                raise ApiError(409, "Margin is busy")
+            self._updating = True
+        threading.Timer(0.3, self.app.quit).start()
+
+    def _dispatch(self, method, path, fn, body, groups):
+        if method == "GET" or path == "/api/update/quit":
+            return fn(body, *groups)
+        with self._write_lock:
+            if self._updating:
+                raise ApiError(409, "Margin is closing for an update")
+            self._writers += 1
+        try:
+            return fn(body, *groups)
+        finally:
+            with self._write_lock:
+                self._writers -= 1
 
     @property
     def url(self) -> str:
@@ -296,7 +321,7 @@ class Server:
                     match = pattern.match(path)
                     if match:
                         try:
-                            result = fn(body, *match.groups())
+                            result = server._dispatch(method, path, fn, body, match.groups())
                             self._json(200, {"ok": True, "data": result})
                         except ApiError as e:
                             self._json(e.status, {"ok": False, "error": str(e)})

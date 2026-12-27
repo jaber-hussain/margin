@@ -19,6 +19,9 @@
     "allow-set-placement",
     "allow-get-autostart",
     "allow-set-autostart",
-    "allow-app-info"
+    "allow-app-info",
+    "allow-check-update",
+    "allow-download-update",
+    "allow-finish-update"
   ]
 }

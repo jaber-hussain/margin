@@ -16,7 +16,14 @@
   let leaveTimer = null;
 
   // ------------------------------------------------------------------ api
+  let writing = 0;
   async function api(method, path, body) {
+    if (method === "GET") return request(method, path, body);
+    writing++;
+    try { return await request(method, path, body); }
+    finally { writing--; }
+  }
+  async function request(method, path, body) {
     const res = await fetch(path, {
       method,
       headers: { "Content-Type": "application/json", "X-Margin-Token": window.MARGIN_TOKEN },
@@ -1325,7 +1332,8 @@
       if (pf) await api("POST", "/api/profile", { [pf]: e.target.value });
       else await api("POST", "/api/settings", { [key]: e.target.value });
       toastMsg("Saved");
-    } catch (err) { toastMsg(err.message); }
+      delete e.target.dataset.saveFailed;
+    } catch (err) { e.target.dataset.saveFailed = "true"; toastMsg(err.message); }
     if (key) refresh();
   });
 
@@ -1354,6 +1362,7 @@
     return [
       ["Margin", [["look", "Appearance", "palette", `${theme} · ${{ top: "top", right: "right edge", left: "left edge" }[st.placement || "top"]}${st.glass === false ? "" : " · glass"}`],
         ["privacy", "Privacy", "eye", privacySummary(st)],
+        ...(TAURI ? [["updates", "Updates", "clock", $("update-summary").textContent]] : []),
         ["tour", "Practice tour", "play", "Try notes, tasks and reminders"],
         ["keys", "Shortcuts", "keyboard", `${S.hotkey.split("+").map((k) => k[0].toUpperCase() + k.slice(1)).join("+")} to capture`]]],
       ["On this PC", [["ai", "Local AI", "sparkles", !st.ai_enabled ? "Off" : ai.available ? `On · ${ai.model}` : ["Not ready", "warn"]],
@@ -1640,11 +1649,23 @@
   window.M = Object.assign(window.M || { tabs: {} }, {
     api, esc, dur, clock, whenLabel, ago, setHTML, toastMsg, showUndo, refresh, switchTab, aiOn, startFocus, padOpen,
     state: () => S, pad2, isoDay, waitingRow, openSettings,
+    updateBlocker() {
+      if (!S || writing || voiceBusy || S.voice?.listening || S.voice?.meeting || $("b-mic").classList.contains("on"))
+        return "Finish recording or saving before updating.";
+      if (S.backup?.restore_pending) return "Restart Margin to finish restoring your backup first.";
+      if (welcomeOpen() || !$("modal").classList.contains("hidden") ||
+          document.querySelector('.when-edit, [contenteditable="true"], [data-save-failed]') ||
+          ($("st-offsite-dir").value && $("st-offsite-dir").value !== S.backup?.offsite_dir) ||
+          Array.from(document.querySelectorAll('[data-act="note-body"]')).some(t => t.value !== t.defaultValue) ||
+          ["cap", "st-import", "st-cal-urls", "st-gh-token", "st-offsite-pass", "st-offsite-pass2"].some(id => $(id).value))
+        return "Save or clear your draft before updating.";
+      return "";
+    },
   });
   window.margin = {
     refresh,
     focusCapture,
-    voiceKey(on) { if (!welcomeOpen()) voiceToggle(!!on, true); },
+    voiceKey(on) { if (!document.body.inert && !welcomeOpen()) voiceToggle(!!on, true); },
     onMode(mode) {
       applyMode(mode);
       if (mode === "peek" || mode === "docked") api("POST", "/api/ai/warm").catch(() => {});  // load the model while you type

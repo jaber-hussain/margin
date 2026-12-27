@@ -1315,6 +1315,14 @@ class Margin(ModulesMixin):
         except AIError as e:
             raise ApiError(502, str(e))
 
+    def update_busy(self) -> bool:
+        with self._voice_lock:
+            if self._voice_rec is not None or self._meeting is not None:
+                return True
+        return (self.stopping.is_set() or bool(self._ai_jobs)
+                or any(t.name == "meeting-notes" for t in threading.enumerate())
+                or (DATA_DIR / backups.PENDING).exists())
+
     def quit(self) -> None:
         try:
             self.voice.quick.stop()  # don't leave the speech server holding GPU memory

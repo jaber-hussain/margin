@@ -77,6 +77,13 @@
   <div class="scroll" id="scroll">
     <div id="banners">
       <section id="alerts"></section>
+      <section id="update-banner" class="c-card hidden" aria-label="Margin update">
+        <b id="update-title"></b>
+        <div class="c-acts">
+          <button type="button" class="c-btn c-btn-primary c-h32" id="update-review">Review update</button>
+          <button type="button" class="c-btn c-btn-secondary c-h32" id="update-later">Remind me later</button>
+        </div>
+      </section>
       <section id="privacy-review" class="c-card hidden" aria-label="Privacy review">
         <b>Review your privacy settings</b>
         <p class="c-meta" id="privacy-summary"></p>
@@ -190,6 +197,22 @@
   </div>
   <div class="sheet-body" id="st-body">
     <div id="st-index"></div>
+
+    <section class="hidden" data-page="updates">
+      <b id="update-summary">Margin updates</b>
+      <p class="st-p">Checks contact GitHub. Margin only downloads and installs an update when you choose Update now.</p>
+      <label class="c-switch"><input id="update-auto" type="checkbox" disabled><span>Check automatically each day</span></label>
+      <div class="c-acts"><button type="button" class="c-btn c-btn-secondary c-h32" id="update-check" disabled>Check for updates</button></div>
+      <p class="st-now" role="status" id="update-status"></p>
+      <div id="update-offer" class="hidden">
+        <p class="st-p">Margin will verify the download, close, back up your data and settings, then restart.</p>
+        <div class="c-acts">
+          <button type="button" class="c-btn c-btn-primary c-h32" id="update-now">Update now</button>
+          <button type="button" class="c-btn c-btn-secondary c-h32" id="update-remind">Remind me later</button>
+        </div>
+        <button type="button" class="c-btn c-btn-ghost c-h32" id="update-skip">Skip this version</button>
+      </div>
+    </section>
 
     <section class="hidden" data-page="privacy">
       <p class="st-p">Margin stores notes, tasks, client details and activity in a database on this device. Turning a feature off keeps your saved history.</p>
@@ -412,6 +435,7 @@
 <script src="/icons.js"></script>
 <script src="/components.js"></script>
 <script src="/app.js"></script>
+<script src="/updates.js"></script>
 <script src="/tour.js"></script>
 <script src="/modules.js"></script>
 <script src="/tools.js"></script>
