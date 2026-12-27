@@ -548,8 +548,20 @@ fn quit_app(app: AppHandle) {
     quit(&app);
 }
 
+#[cfg(windows)]
+mod upgrade;
+
 // ------------------------------------------------------------------- main
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--prepare-upgrade")) {
+        std::process::exit(upgrade::prepare());
+    }
+    #[cfg(windows)]
+    if upgrade::pending() {
+        return;
+    }
+
     let root = root_dir();
     let core_exe = installed_core();
     let data = data_dir(core_exe.is_some(), &root);

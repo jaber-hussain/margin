@@ -32,7 +32,9 @@
       "../dist/margin-core/": "core/"
     },
     "windows": {
+      "allowDowngrades": false,
       "nsis": {
+        "installerHooks": "windows/upgrade.nsh",
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
         "displayLanguageSelector": false
