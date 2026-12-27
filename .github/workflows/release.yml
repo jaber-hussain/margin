@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -47,13 +47,12 @@ jobs:
         shell: pwsh
         run: Copy-Item shell/target/release/bundle/nsis/*-setup.exe "Margin-Setup-${{ github.ref_name }}.exe"
 
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
         with:
-          files: Margin-Setup-${{ github.ref_name }}.exe
-          overwrite_files: true
-          generate_release_notes: true
+          name: margin-windows
+          path: Margin-Setup-${{ github.ref_name }}.exe
+          if-no-files-found: error
 
   macos:
     strategy:
@@ -131,6 +130,9 @@ jobs:
           APP="shell/target/release/bundle/macos/Margin.app"
           test -d "$APP"
           test -x "$APP/Contents/Resources/core/margin-core"
+          EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Contents/Info.plist")
+          lipo "$APP/Contents/MacOS/$EXE" -verify_arch "${{ matrix.arch }}"
+          lipo "$APP/Contents/Resources/core/margin-core" -verify_arch "${{ matrix.arch }}"
           /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :NSScreenCaptureUsageDescription" "$APP/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :LSUIElement" "$APP/Contents/Info.plist"
@@ -144,10 +146,43 @@ jobs:
         with:
           name: margin-macos-${{ matrix.arch }}
           path: Margin-macOS-${{ matrix.arch }}-${{ github.ref_name }}.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, macos]
+    if: success() && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+
+      - name: Verify and publish all three installers together
+        working-directory: installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          files=("Margin-Setup-$tag.exe" "Margin-macOS-arm64-$tag.dmg" "Margin-macOS-x86_64-$tag.dmg")
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}"
+          notes=()
+          if [[ "$tag" == v0.5.11 ]]; then
+            notes=(--notes "Large notes and task lists now open faster, and Margin does less work in the background. Try Settings → Practice tour to learn capture and reminders without creating real entries. Existing users keep their data and settings and skip setup. The Windows installer is unsigned and the Mac apps are not notarized.")
+          fi
+          gh release create "$tag" "${files[@]}" --verify-tag --draft --title "Margin $tag" --generate-notes "${notes[@]}"
+          gh release edit "$tag" --draft=false --latest
 
   publish-macos:
     needs: macos
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') && (endsWith(github.ref_name, '-mac') || contains(github.ref_name, '-mac.'))
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -160,7 +195,6 @@ jobs:
 
       - name: Publish macOS pre-release
         uses: softprops/action-gh-release@v2
-        if: endsWith(github.ref_name, '-mac') || contains(github.ref_name, '-mac.')
         with:
           name: Margin ${{ github.ref_name }} (macOS)
           files: dist-macos/*.dmg
@@ -186,11 +220,3 @@ jobs:
             - **Local AI:** [Ollama for macOS](https://ollama.com/download) (or `brew install --cask ollama`)
             - **Voice (offline):** `brew install whisper-cpp`
             - **Call loopback audio:** [BlackHole](https://existential.audio/blackhole/)
-
-      - name: Publish macOS assets to release
-        uses: softprops/action-gh-release@v2
-        if: "!endsWith(github.ref_name, '-mac') && !contains(github.ref_name, '-mac.')"
-        with:
-          files: dist-macos/*.dmg
-          overwrite_files: true
-          generate_release_notes: true

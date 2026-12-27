@@ -29,9 +29,9 @@ Get Margin from the [latest release](../../releases/latest):
 
 | Computer | Download |
 |---|---|
-| Windows 10/11 (64-bit) | `Margin-Setup-v0.5.10.exe` |
-| Apple Silicon Mac | `Margin-macOS-arm64-v0.5.10.dmg` |
-| Intel Mac | `Margin-macOS-x86_64-v0.5.10.dmg` |
+| Windows 10/11 (64-bit) | `Margin-Setup-v0.5.11.exe` |
+| Apple Silicon Mac | `Margin-macOS-arm64-v0.5.11.dmg` |
+| Intel Mac | `Margin-macOS-x86_64-v0.5.11.dmg` |
 
 On Windows, the installer runs per user and needs no admin rights. Windows may show *"Windows protected your PC"*
 because the installer isn't code-signed yet; click **More info → Run anyway**.
@@ -69,8 +69,10 @@ Uninstalling Margin leaves that folder alone.
 
 Starting with v0.5.10, new installations offer two optional setup screens for workspace preferences
 and privacy. **Skip setup** discards the draft and opens Margin with activity tracking, phone pushes
-and AI off. **Save and start** applies your choices. Existing users bypass setup, keep their saved
-choices and see a privacy review. Open **Settings → Privacy** to review these features at any time.
+and AI off. **Save & take tour** and **Save without tour** both apply your choices.
+The optional practice tour lets you try notes, tasks and reminders without saving examples
+or scheduling notifications. Replay it from **Settings → Practice tour**.
+Existing users bypass setup and keep their saved choices. Open **Settings → Privacy** to review them.
 Voice recording starts when you request it. Local models process content on your computer.
 Custom servers and cloud models may receive content.
 
