@@ -1,12 +1,6 @@
-# Builds Margin-Setup.exe (Windows) and native arm64 and Intel macOS DMGs on every version tag
-# and attaches them to a GitHub Release.
-# Tags ending in "-mac" (e.g. v0.5.8-mac.2) build macOS only and publish as a pre-release without
-# replacing the Windows "Latest" release.
-name: release
+name: Signed updater rehearsal
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -17,10 +11,13 @@ env:
 
 jobs:
   windows:
-    if: "!endsWith(github.ref_name, '-mac') && !contains(github.ref_name, '-mac.')"
+    if: github.ref == 'refs/heads/test/signed-updates-93d5c88'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -42,30 +39,94 @@ jobs:
         with:
           node-version: "22"
 
-      - run: python scripts/update_release.py configure
+      - name: Reopen disposable profiles from v0.5.7 through v0.5.11
+        shell: python
+        run: |
+          import subprocess as sp,os,tempfile,sys,io,zipfile,json,sqlite3
+          from pathlib import Path
+          from contextlib import closing
+          def sql(p):
+           with closing(sqlite3.connect(p)) as con:
+              assert con.execute('pragma integrity_check').fetchone()==('ok',)
+              return list(con.iterdump())
+          def run(code,cwd):
+           sp.run([sys.executable,'-B','-c',code],env=env,cwd=cwd,check=True)
+          with tempfile.TemporaryDirectory() as tmp:
+           for v in ['v0.5.7','v0.5.8','v0.5.9','v0.5.10','v0.5.11']:
+              prev=Path(tmp)/v
+              zipfile.ZipFile(io.BytesIO(sp.check_output(['git','archive','--format=zip',v,'margin']))).extractall(prev)
+              data=prev/'profile'
+              env=dict(os.environ,MARGIN_DATA_DIR=str(data))
+              run("""
+          from margin import db,config
+          config.load_config()
+          s=db.Store(config.DATA_DIR/'margin.db')
+          s.update_note(s.add_note('Unicode \\u2615')['id'],pinned=1)
+          s.add_task('test',due_at=db.now_ts()+7000,remind_at=db.now_ts()+6200)
+          s.add_task('recurring',repeat='daily')
+          s.open_activity(db.now_ts()-100,'active','demo','demo','title')
+          s.set_kv('custom','saved')
+          s.close()
+          """,prev)
+              f=data/'config.json'
+              settings=json.loads(f.read_text(encoding='utf-8-sig'))
+              settings.update(theme='dark',placement='left',tracking_enabled=False,ai_enabled=False,phone_enabled=False,future_setting='preserve')
+              if 'onboarding_pending' in settings: settings['onboarding_pending']=False
+              f.write_text(json.dumps(settings),encoding='utf-8')
+              samples=['autostart_decided','pad_mode.txt','meetings/sample.wav','invoices/sample.html','timesheets/sample.csv']
+              for fn in samples:
+                  p=data/fn;p.parent.mkdir(exist_ok=True);p.write_bytes(b'off')
+              before=sql(data/'margin.db')
+              run("""
+          from margin import db,config
+          for _ in range(2):
+           cfg=config.load_config()
+           assert not cfg.onboarding_pending
+           s=db.Store(config.DATA_DIR/'margin.db')
+           assert s.list_notes()[0]['pinned'] and len(s.list_tasks())==2 and s.get_kv('custom')=='saved'
+           s.backup_to(config.DATA_DIR/'copy.db')
+           s.close()
+          """,Path.cwd())
+              assert before==sql(data/'margin.db')==sql(data/'copy.db')
+              saved=json.loads(f.read_text(encoding='utf-8-sig'))
+              assert all(saved[k]==val for k,val in settings.items())
+              assert all((data/fn).read_bytes()==b'off' for fn in samples)
+              print(v,len(settings),'settings, identical SQL dump and backup after two opens, side files OK',flush=True)
+
+      - name: Configure signing for this build without creating a tag
+        run: python -c "from scripts.update_release import VERSION, configure; configure('v' + VERSION)"
       - run: node --test tests/updates.test.cjs
       - name: Build the installer
         working-directory: shell
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx --yes @tauri-apps/cli@2.13.1 build --config target/update.json
 
       - run: python scripts/check_upgrade.py
-      - run: python scripts/update_release.py stage windows
+      - name: Stage signed update and check the bundled key
+        shell: python
+        run: |
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, os.getcwd())
+          from scripts.update_release import VERSION, stage
+          stage('windows', 'v' + VERSION)
+          key = os.environ['MARGIN_UPDATER_PUBLIC_KEY'].strip().encode()
+          release = Path('shell/target/release')
+          binary = release / 'margin.exe'
+          if os.name != 'nt':
+              import plistlib
+              bundle = release / 'bundle/macos/Margin.app/Contents'
+              binary = bundle / 'MacOS' / plistlib.loads((bundle/'Info.plist').read_bytes())['CFBundleExecutable']
+          assert key and key in binary.read_bytes()
+          print('Public key present in native shell')
       - run: cargo test --locked --release --bin margin
         working-directory: shell
       - name: Verify signed update and reject modified bytes
-        if: env.MARGIN_UPDATE_FILE != ''
         working-directory: shell
         run: cargo test --locked --release --test signature -- --ignored
 
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: margin-windows
-          path: installers/
-          if-no-files-found: error
 
   macos:
     strategy:
@@ -76,9 +137,13 @@ jobs:
             arch: arm64
           - os: macos-15-intel
             arch: x86_64
+    if: github.ref == 'refs/heads/test/signed-updates-93d5c88'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -133,12 +198,67 @@ jobs:
         with:
           node-version: "22"
 
-      - run: python scripts/update_release.py configure
+      - name: Reopen disposable profiles from v0.5.7 through v0.5.11
+        shell: python
+        run: |
+          import subprocess as sp,os,tempfile,sys,io,zipfile,json,sqlite3
+          from pathlib import Path
+          from contextlib import closing
+          def sql(p):
+           with closing(sqlite3.connect(p)) as con:
+              assert con.execute('pragma integrity_check').fetchone()==('ok',)
+              return list(con.iterdump())
+          def run(code,cwd):
+           sp.run([sys.executable,'-B','-c',code],env=env,cwd=cwd,check=True)
+          with tempfile.TemporaryDirectory() as tmp:
+           for v in ['v0.5.7','v0.5.8','v0.5.9','v0.5.10','v0.5.11']:
+              prev=Path(tmp)/v
+              zipfile.ZipFile(io.BytesIO(sp.check_output(['git','archive','--format=zip',v,'margin']))).extractall(prev)
+              data=prev/'profile'
+              env=dict(os.environ,MARGIN_DATA_DIR=str(data))
+              run("""
+          from margin import db,config
+          config.load_config()
+          s=db.Store(config.DATA_DIR/'margin.db')
+          s.update_note(s.add_note('Unicode \\u2615')['id'],pinned=1)
+          s.add_task('test',due_at=db.now_ts()+7000,remind_at=db.now_ts()+6200)
+          s.add_task('recurring',repeat='daily')
+          s.open_activity(db.now_ts()-100,'active','demo','demo','title')
+          s.set_kv('custom','saved')
+          s.close()
+          """,prev)
+              f=data/'config.json'
+              settings=json.loads(f.read_text(encoding='utf-8-sig'))
+              settings.update(theme='dark',placement='left',tracking_enabled=False,ai_enabled=False,phone_enabled=False,future_setting='preserve')
+              if 'onboarding_pending' in settings: settings['onboarding_pending']=False
+              f.write_text(json.dumps(settings),encoding='utf-8')
+              samples=['autostart_decided','pad_mode.txt','meetings/sample.wav','invoices/sample.html','timesheets/sample.csv']
+              for fn in samples:
+                  p=data/fn;p.parent.mkdir(exist_ok=True);p.write_bytes(b'off')
+              before=sql(data/'margin.db')
+              run("""
+          from margin import db,config
+          for _ in range(2):
+           cfg=config.load_config()
+           assert not cfg.onboarding_pending
+           s=db.Store(config.DATA_DIR/'margin.db')
+           assert s.list_notes()[0]['pinned'] and len(s.list_tasks())==2 and s.get_kv('custom')=='saved'
+           s.backup_to(config.DATA_DIR/'copy.db')
+           s.close()
+          """,Path.cwd())
+              assert before==sql(data/'margin.db')==sql(data/'copy.db')
+              saved=json.loads(f.read_text(encoding='utf-8-sig'))
+              assert all(saved[k]==val for k,val in settings.items())
+              assert all((data/fn).read_bytes()==b'off' for fn in samples)
+              print(v,len(settings),'settings, identical SQL dump and backup after two opens, side files OK',flush=True)
+
+      - name: Configure signing for this build without creating a tag
+        run: python -c "from scripts.update_release import VERSION, configure; configure('v' + VERSION)"
       - name: Build the macOS app and DMG
         working-directory: shell
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx --yes @tauri-apps/cli@2.13.1 build --config target/update.json --bundles dmg,app
 
       - name: Verify app bundle
@@ -155,95 +275,25 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :LSUIElement" "$APP/Contents/Info.plist"
           codesign --verify --deep --verbose=1 "$APP" || echo "Note: ad-hoc signature verification warning"
 
-      - run: python scripts/update_release.py stage ${{ matrix.arch }}
+      - name: Stage signed update and check the bundled key
+        shell: python
+        run: |
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, os.getcwd())
+          from scripts.update_release import VERSION, stage
+          stage('${{ matrix.arch }}', 'v' + VERSION)
+          key = os.environ['MARGIN_UPDATER_PUBLIC_KEY'].strip().encode()
+          release = Path('shell/target/release')
+          binary = release / 'margin.exe'
+          if os.name != 'nt':
+              import plistlib
+              bundle = release / 'bundle/macos/Margin.app/Contents'
+              binary = bundle / 'MacOS' / plistlib.loads((bundle/'Info.plist').read_bytes())['CFBundleExecutable']
+          assert key and key in binary.read_bytes()
+          print('Public key present in native shell')
       - run: cargo test --locked --release --bin margin
         working-directory: shell
       - name: Verify signed update and reject modified bytes
-        if: env.MARGIN_UPDATE_FILE != ''
         working-directory: shell
         run: cargo test --locked --release --test signature -- --ignored
-
-      - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: margin-macos-${{ matrix.arch }}
-          path: installers/
-          if-no-files-found: error
-
-  publish:
-    needs: [windows, macos]
-    if: success() && startsWith(github.ref, 'refs/tags/')
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          path: installers
-          merge-multiple: true
-
-      - run: python3 scripts/update_release.py manifest
-      - name: Verify and publish all three installers together
-        working-directory: installers
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          tag="$GITHUB_REF_NAME"
-          files=("Margin-Setup-$tag.exe" "Margin-macOS-arm64-$tag.dmg" "Margin-macOS-x86_64-$tag.dmg")
-          files+=("Margin-macOS-arm64-$tag.app.tar.gz" "Margin-macOS-x86_64-$tag.app.tar.gz" latest.json)
-          for file in "${files[@]}"; do test -s "$file"; done
-          sha256sum "${files[@]}"
-          notes=()
-          if [[ "$tag" == v0.5.11 ]]; then
-            notes=(--notes "Large notes and task lists now open faster, and Margin does less work in the background. Try Settings → Practice tour to learn capture and reminders without creating real entries. Existing users keep their data and settings and skip setup. The Windows installer is unsigned and the Mac apps are not notarized.")
-          fi
-          gh release create "$tag" "${files[@]}" --verify-tag --draft --title "Margin $tag" --generate-notes "${notes[@]}"
-          gh release edit "$tag" --draft=false --latest
-
-  publish-macos:
-    needs: macos
-    if: startsWith(github.ref, 'refs/tags/') && (endsWith(github.ref_name, '-mac') || contains(github.ref_name, '-mac.'))
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist-macos
-          merge-multiple: true
-
-      - name: List macOS artifacts
-        run: ls -lh dist-macos
-
-      - name: Publish macOS pre-release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Margin ${{ github.ref_name }} (macOS)
-          files: dist-macos/*.dmg
-          prerelease: true
-          make_latest: false
-          overwrite_files: true
-          body: |
-            macOS pre-release builds (unsigned, free distribution — no Apple Developer notarization):
-
-            - **Apple Silicon (M1 / M2 / M3 / M4):** `Margin-macOS-arm64-${{ github.ref_name }}.dmg`
-            - **Intel Macs:** `Margin-macOS-x86_64-${{ github.ref_name }}.dmg`
-
-            ### Install & first launch
-            1. Open the `.dmg` and drag **Margin** to **Applications**.
-            2. On first launch, **right-click → Open** (or **System Settings → Privacy & Security → Open Anyway**).
-            3. If macOS says *"Margin is damaged and can't be opened"*, run in Terminal:
-               ```bash
-               xattr -cr /Applications/Margin.app
-               ```
-            4. Grant **Screen Recording** permission if you want window titles in Time tracking, and **Microphone** permission for voice notes.
-
-            ### Optional setup on Mac
-            - **Local AI:** [Ollama for macOS](https://ollama.com/download) (or `brew install --cask ollama`)
-            - **Voice (offline):** `brew install whisper-cpp`
-            - **Call loopback audio:** [BlackHole](https://existential.audio/blackhole/)
