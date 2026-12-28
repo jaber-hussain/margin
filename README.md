@@ -29,9 +29,11 @@ Get Margin from the [latest release](../../releases/latest):
 
 | Computer | Download |
 |---|---|
-| Windows 10/11 (64-bit) | `Margin-Setup-v0.5.11.exe` |
-| Apple Silicon Mac | `Margin-macOS-arm64-v0.5.11.dmg` |
-| Intel Mac | `Margin-macOS-x86_64-v0.5.11.dmg` |
+| Windows 10/11 (64-bit) | `Margin-Setup-v0.5.12.exe` |
+| Apple Silicon Mac | `Margin-macOS-arm64-v0.5.12.dmg` |
+| Intel Mac | `Margin-macOS-x86_64-v0.5.12.dmg` |
+
+**Upgrading from v0.5.11 or earlier?** Quit Margin first, using the tray menu on Windows. Run the new setup or replace Margin.app in Applications. Keep your existing data folder. For future versions, use **Settings → Updates**. Daily checks are optional, and you choose when to install.
 
 On Windows, the installer runs per user and needs no admin rights. Windows may show *"Windows protected your PC"*
 because the installer isn't code-signed yet; click **More info → Run anyway**.

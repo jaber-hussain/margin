@@ -56,7 +56,7 @@ jobs:
       - run: cargo test --locked --release --bin margin
         working-directory: shell
       - name: Verify signed update and reject modified bytes
-        if: env.MARGIN_UPDATE_FILE != ''
+        if: github.ref_type == 'tag'
         working-directory: shell
         run: cargo test --locked --release --test signature -- --ignored
 
@@ -159,7 +159,7 @@ jobs:
       - run: cargo test --locked --release --bin margin
         working-directory: shell
       - name: Verify signed update and reject modified bytes
-        if: env.MARGIN_UPDATE_FILE != ''
+        if: github.ref_type == 'tag' && !endsWith(github.ref_name, '-mac') && !contains(github.ref_name, '-mac.')
         working-directory: shell
         run: cargo test --locked --release --test signature -- --ignored
 
@@ -199,8 +199,12 @@ jobs:
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}"
           notes=()
-          if [[ "$tag" == v0.5.11 ]]; then
-            notes=(--notes "Large notes and task lists now open faster, and Margin does less work in the background. Try Settings → Practice tour to learn capture and reminders without creating real entries. Existing users keep their data and settings and skip setup. The Windows installer is unsigned and the Mac apps are not notarized.")
+          if [[ "$tag" == v0.5.12 ]]; then
+            notes=(--notes "Install this version manually once. Quit Margin first using the tray menu on Windows, then run the EXE. On Mac, quit Margin and replace Margin.app in Applications using the DMG for your chip. Keep your data folder. Windows setup backs up your profile and upgrades in place.
+
+          For future updates, open Settings → Updates. Daily checks are optional. Choose Update now to download and verify a signed update. The app checks for unsaved work and recordings before closing and backing up your profile.
+
+          The EXE and DMGs are for manual installation. Margin uses the app archives and latest.json for in-app updates. The Windows installer has no publisher certificate, and the Mac apps are not notarized.")
           fi
           gh release create "$tag" "${files[@]}" --verify-tag --draft --title "Margin $tag" --generate-notes "${notes[@]}"
           gh release edit "$tag" --draft=false --latest
