@@ -194,19 +194,41 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          files=("Margin-Setup-$tag.exe" "Margin-macOS-arm64-$tag.dmg" "Margin-macOS-x86_64-$tag.dmg")
+          windows_installer="Margin-Setup-$tag.exe"
+          apple_silicon_installer="Margin-macOS-arm64-$tag.dmg"
+          intel_mac_installer="Margin-macOS-x86_64-$tag.dmg"
+          files=("$windows_installer" "$apple_silicon_installer" "$intel_mac_installer")
           files+=("Margin-macOS-arm64-$tag.app.tar.gz" "Margin-macOS-x86_64-$tag.app.tar.gz" latest.json)
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}"
-          notes=()
+
+          download_url="$GITHUB_SERVER_URL/$GH_REPO/releases/download/$tag"
+          notes_file="../release-notes.md"
+          cat > "$notes_file" <<EOF
+          ## Download Margin $tag
+
+          Choose one installer for your computer.
+
+          | Platform | Download |
+          | --- | --- |
+          | Windows (64-bit) | [Download EXE]($download_url/$windows_installer) |
+          | Mac with Apple Silicon (M-series) | [Download DMG]($download_url/$apple_silicon_installer) |
+          | Mac with Intel | [Download DMG]($download_url/$intel_mac_installer) |
+
+          Margin uses the Mac app archives and latest.json for in-app updates.
+          EOF
           if [[ "$tag" == v0.5.12 ]]; then
-            notes=(--notes "Install this version manually once. Quit Margin first using the tray menu on Windows, then run the EXE. On Mac, quit Margin and replace Margin.app in Applications using the DMG for your chip. Keep your data folder. Windows setup backs up your profile and upgrades in place.
+            cat >> "$notes_file" <<'EOF'
+
+          Install this version manually once. Quit Margin first using the tray menu on Windows, then run the EXE. On Mac, quit Margin and replace Margin.app in Applications using the DMG for your chip. Keep your data folder. Windows setup backs up your profile and upgrades in place.
 
           For future updates, open Settings → Updates. Daily checks are optional. Choose Update now to download and verify a signed update. The app checks for unsaved work and recordings before closing and backing up your profile.
 
-          The EXE and DMGs are for manual installation. Margin uses the app archives and latest.json for in-app updates. The Windows installer has no publisher certificate, and the Mac apps are not notarized.")
+          The Windows installer has no publisher certificate, and the Mac apps are not notarized.
+          EOF
           fi
-          gh release create "$tag" "${files[@]}" --verify-tag --draft --title "Margin $tag" --generate-notes "${notes[@]}"
+          gh release create "$tag" "${files[@]}" --verify-tag --draft --title "Margin $tag" \
+            --generate-notes --notes-file "$notes_file"
           gh release edit "$tag" --draft=false --latest
 
   publish-macos:
